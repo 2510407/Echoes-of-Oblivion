@@ -2,7 +2,7 @@ extends Node3D
 
 enum State {TITLE,PLAY,STORY,PAUSE,ENDING}
 const SAVE_PATH:="user://echoes_prologue.json"
-const VERSION:="0.2.0"
+const VERSION:="0.2.1"
 var state:=State.TITLE
 var valley: Valley
 var player: Traveler
@@ -122,8 +122,8 @@ func setup_environment() -> void:
 	sun.directional_shadow_split_1=0.12
 	sun.directional_shadow_split_2=0.30
 	sun.directional_shadow_split_3=0.60
-	sun.shadow_bias=0.035
-	sun.shadow_normal_bias=0.25
+	sun.shadow_bias=0.095
+	sun.shadow_normal_bias=0.65
 	add_child(sun)
 	var fill:=DirectionalLight3D.new()
 	fill.rotation_degrees=Vector3(-28,146,0)
@@ -185,7 +185,7 @@ func load_save() -> void:
 	var f:=FileAccess.open(SAVE_PATH,FileAccess.READ)
 	if f==null: return
 	var value: Variant=JSON.parse_string(f.get_as_text())
-	if value is Dictionary and value.get("version","") in ["0.1.0",VERSION]:
+	if value is Dictionary and value.get("version","") in ["0.1.0","0.2.0",VERSION]:
 		save_data=value
 
 func write_save() -> void:
@@ -553,38 +553,48 @@ func smoke_test() -> void:
 	print("SMOKE PASS: collision, movement, jump, pause, 3 echoes, sword hits, 2 wardens, ending")
 	get_tree().quit()
 
-# GPU-backed screenshot check, run on a desktop or a virtual display in CI.
+# Deterministic visual samples: snap the camera to each view and render only
+# the frames needed by the screenshot. This also works on software OpenGL CI.
+func save_capture(folder: String,filename: String) -> void:
+	update_camera(1.0)
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var result:=get_viewport().get_texture().get_image().save_png(folder.path_join(filename))
+	assert(result==OK,"Could not save visual capture")
+	print("CAPTURE PASS: ",filename)
+
 func capture_test() -> void:
 	var folder:="user://captures"
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--screenshot-dir="): folder=arg.trim_prefix("--screenshot-dir=")
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))
-	await get_tree().create_timer(2.0).timeout
-	await RenderingServer.frame_post_draw
-	get_viewport().get_texture().get_image().save_png(folder.path_join("01-title.png"))
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	await save_capture(folder,"01-title.png")
 	new_game()
 	next_story(); next_story()
-	await get_tree().create_timer(1.5).timeout
-	await RenderingServer.frame_post_draw
-	get_viewport().get_texture().get_image().save_png(folder.path_join("02-valley.png"))
-	player.position=valley.memories[1].position+Vector3(1.9,0.2,3.5)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	await save_capture(folder,"02-valley.png")
+	var village_pos:=valley.memories[1].position+Vector3(1.9,0,3.5)
+	player.position=valley.ground(Vector2(village_pos.x,village_pos.z))+Vector3.UP*0.025
+	player.velocity=Vector3.ZERO
 	camera_yaw=0.20
-	await get_tree().create_timer(1.5).timeout
-	await RenderingServer.frame_post_draw
-	get_viewport().get_texture().get_image().save_png(folder.path_join("03-village.png"))
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	await save_capture(folder,"03-village.png")
 	camera_yaw=1.22
 	camera_pitch=0.09
 	camera_distance=3.3
-	await get_tree().create_timer(1.4).timeout
-	await RenderingServer.frame_post_draw
-	get_viewport().get_texture().get_image().save_png(folder.path_join("05-ground-contact.png"))
+	await save_capture(folder,"05-ground-contact.png")
 	camera_distance=5.6
 	camera_pitch=0.22
 	memory_count=3; restore_memories(); setup_wardens()
-	player.position=valley.ground(Vector2(0,-41))+Vector3(0,0.3,5.0)
+	player.position=valley.ground(Vector2(0,-36))+Vector3.UP*0.025
+	player.velocity=Vector3.ZERO
 	camera_yaw=0
-	await get_tree().create_timer(1.6).timeout
-	await RenderingServer.frame_post_draw
-	get_viewport().get_texture().get_image().save_png(folder.path_join("04-gate.png"))
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	await save_capture(folder,"04-gate.png")
 	print("VISUAL CAPTURE COMPLETE: ",folder)
 	get_tree().quit()

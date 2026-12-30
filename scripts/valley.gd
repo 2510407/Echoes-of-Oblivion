@@ -430,8 +430,8 @@ func build_landmarks() -> void:
 func grass_mesh() -> ArrayMesh:
 	var vertices:=PackedVector3Array()
 	var uv:=PackedVector2Array()
-	for j in 9:
-		var a:=TAU*j/9.0
+	for j in 7:
+		var a:=TAU*j/7.0
 		var dir:=Vector3(cos(a),0,sin(a))
 		var cross_dir:=Vector3(-sin(a),0,cos(a))
 		var base:=dir*rng.randf_range(0.02,0.19)
@@ -449,7 +449,7 @@ func build_nature() -> void:
 	var grass_colors: Array[Color]=[]
 	var flower_trans: Array[Transform3D]=[]
 	var flower_colors: Array[Color]=[]
-	for i in 47000:
+	for i in 40000:
 		var x:=rng.randf_range(-83,83)
 		var z:=rng.randf_range(-86,75)
 		var p:=Vector2(x,z)
@@ -518,7 +518,7 @@ func build_nature() -> void:
 		if absf(p.x-path_x(p.y))<8 or p.distance_to(POND)<16 or p.distance_to(GATE)<15 or p.distance_to(VILLAGE)<14: continue
 		if absf(p.x)<21 and rng.randf()<0.68: continue
 		trees.append(p)
-	var foliage:=Art.canopy_mesh(9,15)
+	var foliage:=Art.canopy_mesh(7,13)
 	var leafmat:=Art.shader("res://shaders/foliage.gdshader")
 	var leafmat2:=Art.shader("res://shaders/foliage.gdshader")
 	leafmat.set_shader_parameter("base_color",Color("#42663d"))
@@ -551,14 +551,18 @@ func build_nature() -> void:
 			crown2.append(top)
 		crown2.append(Transform3D(Basis.IDENTITY.scaled(Vector3(h*0.31,h*0.27,h*0.31)),end+Vector3.UP*0.52))
 	# Low brush at the edge of the meadow adds depth without blocking the path.
-	for i in 330:
+	var shrub1: Array[Transform3D]=[]
+	var shrub2: Array[Transform3D]=[]
+	for i in 260:
 		var p:=Vector2(rng.randf_range(-55,55),rng.randf_range(-77,69))
 		if absf(p.x-path_x(p.y))<3.5 or p.distance_to(VILLAGE)<12 or p.distance_to(POND)<15 or p.distance_to(GATE)<14: continue
 		var r:=rng.randf_range(0.30,0.84)
-		crown1.append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(r,r*0.59,r)),ground(p)+Vector3.UP*r*0.29))
-		crown2.append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(r*0.63,r*0.66,r*0.68)),ground(p)+Vector3(r*0.3,r*0.58,0)))
+		shrub1.append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(r,r*0.59,r)),ground(p)+Vector3.UP*r*0.29))
+		shrub2.append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(r*0.63,r*0.66,r*0.68)),ground(p)+Vector3(r*0.3,r*0.58,0)))
 	Art.multimesh_cells(nature,foliage,leafmat,crown1,[],true)
 	Art.multimesh_cells(nature,foliage,leafmat2,crown2,[],true)
+	Art.multimesh_cells(nature,foliage,leafmat,shrub1)
+	Art.multimesh_cells(nature,foliage,leafmat2,shrub2)
 
 func build_dust() -> void:
 	var particles:=GPUParticles3D.new()

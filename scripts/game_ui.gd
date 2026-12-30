@@ -155,7 +155,7 @@ func show_title(saved: bool) -> void:
 		button(overlay,tr_text("Continue","이어하기"),70,455,305,48,func(): continue_game.emit())
 	button(overlay,tr_text("Language   /   한국어","Language   /   English"),70,514 if saved else 455,305,44,func(): language_changed.emit())
 	button(overlay,tr_text("Quit","종료"),70,568 if saved else 511,305,44,func(): quit_game.emit())
-	label(overlay,"PROLOGUE   •   BUILD 0.2.0",70,663,500,28,13,FAINT)
+	label(overlay,"PROLOGUE   •   BUILD 0.2.1",70,663,500,28,13,FAINT)
 	label(overlay,"E C H O E S   /   I N D E P E N D E N T   P R O J E C T",670,665,555,25,11,GOLD,false,HORIZONTAL_ALIGNMENT_RIGHT)
 	first.grab_focus()
 
@@ -192,7 +192,7 @@ func build_hud() -> void:
 	interaction=label(hud,"",300,549,680,42,21,INK,false,HORIZONTAL_ALIGNMENT_CENTER)
 	toast_label=label(hud,"",280,146,720,44,17,MINT,false,HORIZONTAL_ALIGNMENT_CENTER)
 	label(hud,tr_text("WASD  Move     Mouse  Camera     SPACE  Jump     SHIFT  Sprint     CTRL  Dodge     LMB  Attack","WASD  이동     마우스  시점     SPACE  점프     SHIFT  달리기     CTRL  회피     클릭  공격"),30,674,1110,29,12,INK)
-	label(hud,"ESC  /  v0.2.0",1090,674,162,29,11,GOLD,false,HORIZONTAL_ALIGNMENT_RIGHT)
+	label(hud,"ESC  /  v0.2.1",1090,674,162,29,11,GOLD,false,HORIZONTAL_ALIGNMENT_RIGHT)
 
 func show_hud() -> void:
 	clear(overlay)

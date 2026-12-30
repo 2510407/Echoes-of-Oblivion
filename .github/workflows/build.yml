@@ -47,7 +47,7 @@ jobs:
           test -s build/windows/EchoesOfOblivion.pck
       - uses: actions/upload-artifact@v4
         with:
-          name: Echoes-of-Oblivion-Windows-v0.2.0
+          name: Echoes-of-Oblivion-Windows-v0.2.1
           path: build/windows/
           if-no-files-found: error
       - name: Export web preview
@@ -61,7 +61,7 @@ jobs:
           test -s build/web/index.pck
       - uses: actions/upload-artifact@v4
         with:
-          name: Echoes-of-Oblivion-Web-v0.2.0
+          name: Echoes-of-Oblivion-Web-v0.2.1
           path: build/web/
           if-no-files-found: error
       - name: Capture in-engine visual checks
@@ -74,8 +74,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb libgl1-mesa-dri
           mkdir -p "$GITHUB_WORKSPACE/captures"
-          timeout 240 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-method gl_compatibility --resolution 1280x720 -- --visual-test "--screenshot-dir=$GITHUB_WORKSPACE/captures" 2>&1 | tee visual.log
-          test -s captures/02-valley.png
+          timeout 360 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --audio-driver Dummy --rendering-method gl_compatibility --resolution 1280x720 -- --visual-test "--screenshot-dir=$GITHUB_WORKSPACE/captures" 2>&1 | tee visual.log
+          for capture in 01-title 02-valley 03-village 04-gate 05-ground-contact; do test -s "captures/$capture.png"; done
+          grep -q "VISUAL CAPTURE COMPLETE" visual.log
           ! grep -E 'SHADER ERROR:|SCRIPT ERROR:|Parse Error:' visual.log
       - uses: actions/upload-artifact@v4
         if: always()

@@ -1,6 +1,9 @@
 # ECHOES OF OBLIVION / 망각의 메아리
 
-**v0.2.0 — Vale of Ash | playable pre-alpha vertical slice**
+**v0.2.1 — Vale of Ash | playable pre-alpha vertical slice**
+
+### v0.2.1 — Rendering hotfix
+- Reduced geometry and pixel-shader cost; improved shadow bias and test captures without waiting on real-time timers.
 
 ### v0.2.0 — Grounded traveler and environment art pass
 - Actual terrain triangle sampling, planted boot correction, lower collision margin and a contact shadow.
