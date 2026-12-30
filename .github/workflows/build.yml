@@ -28,6 +28,7 @@ jobs:
           mv /tmp/godot-templates/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Import and functional smoke test
+        id: smoke
         shell: bash
         run: |
           set -o pipefail
@@ -36,31 +37,40 @@ jobs:
           godot --headless --path . -- --smoke-test 2>&1 | tee smoke.log
           grep -q 'SMOKE PASS' smoke.log
           ! grep -E 'SCRIPT ERROR:|Parse Error:|^ERROR:' smoke.log
-      - name: Export Windows and web previews
+      - name: Export Windows
         shell: bash
         run: |
           set -euxo pipefail
-          mkdir -p build/windows build/web
+          mkdir -p build/windows
           godot --headless --path . --export-release "Windows Desktop" build/windows/EchoesOfOblivion.exe
-          godot --headless --path . --export-release "Web Preview" build/web/index.html
           test -s build/windows/EchoesOfOblivion.exe
           test -s build/windows/EchoesOfOblivion.pck
-          test -s build/web/index.html
       - uses: actions/upload-artifact@v4
         with:
           name: Echoes-of-Oblivion-Windows-v0.1.0
           path: build/windows/
           if-no-files-found: error
+      - name: Export web preview
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p build/web
+          godot --headless --path . --export-release "Web Preview" build/web/index.html
+          test -s build/web/index.html
+          test -s build/web/index.wasm
+          test -s build/web/index.pck
       - uses: actions/upload-artifact@v4
         with:
           name: Echoes-of-Oblivion-Web-v0.1.0
           path: build/web/
           if-no-files-found: error
       - name: Capture in-engine visual checks
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         shell: bash
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
+          set -euxo pipefail
           sudo apt-get update
           sudo apt-get install -y xvfb libgl1-mesa-dri
           mkdir -p "$GITHUB_WORKSPACE/captures"
