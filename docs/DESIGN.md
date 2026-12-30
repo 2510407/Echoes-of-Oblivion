@@ -28,7 +28,7 @@ The memory system is the distinctive mechanic. Echoes are records with physical 
 2. Replace first-pass traveler/warden meshes with authored skinned character models, facial expression, walk/run/jump/dodge/attack animations, and in-world cloth.
 3. Produce terrain texture sets and curated foliage, detailed ruin kits, cinematic sky and lighting, terrain LOD.
 4. Develop echo reconstruction puzzle and branching memory dialogue; add one NPC scene, a real cutscene, a 10–20 minute testable chapter.
-5. Original soundtrack, environmental sound design and cast recording; later accessibility, remappable controls, settings, localization, save slots, performance, release packaging.
+5. Expand the original exploration cue into a complete adaptive soundtrack, environmental sound design and cast recording; later accessibility, remappable controls, settings, localization, save slots, performance, release packaging.
 
 ## Testing notes
 The deterministic smoke test runs in the game loop, exercises movement/jump/floor contact and player attack signals, and reaches the prologue ending. The test forces proximity to quest objects; it does not certify navigation of the full map. GPU-backed visual test is separate.

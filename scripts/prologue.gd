@@ -8,6 +8,7 @@ var valley: Valley
 var player: Traveler
 var ui: GameUI
 var audio: GameSFX
+var music: AudioStreamPlayer
 var camera: Camera3D
 var wardens: Array[Warden]=[]
 var memory_count:=0
@@ -79,7 +80,9 @@ func _ready() -> void:
 	ui.confirm_story.connect(next_story)
 	audio=GameSFX.new()
 	add_child(audio)
-	if not auto_test: audio.play("wind",0.50)
+	if not auto_test:
+		audio.play("wind",0.50)
+		setup_music()
 	return_title()
 	if visual_test: call_deferred("capture_test")
 	elif auto_test: call_deferred("smoke_test")
@@ -127,6 +130,20 @@ func setup_environment() -> void:
 	fill.light_color=Color("#b0d5db")
 	fill.light_energy=0.32
 	add_child(fill)
+
+func setup_music() -> void:
+	music=AudioStreamPlayer.new()
+	music.name="ValeMusic"
+	var track:=load("res://assets/audio/vale_of_ash.ogg") as AudioStreamOggVorbis
+	if not track: return
+	track.loop=true
+	music.stream=track
+	music.volume_db=-4
+	add_child(music)
+	if not OS.has_feature("web") and DisplayServer.get_name()!="headless": music.play()
+
+func start_music() -> void:
+	if is_instance_valid(music) and not music.playing and DisplayServer.get_name()!="headless": music.play()
 
 func setup_beacon() -> void:
 	target_beacon=Label3D.new()
@@ -229,6 +246,7 @@ func reset_player() -> void:
 		camera.look_at(camera_focus)
 
 func new_game() -> void:
+	start_music()
 	memory_count=0; defeated_count=0
 	reset_player()
 	restore_memories()
@@ -240,6 +258,7 @@ func new_game() -> void:
 	],func():resume())
 
 func continue_game() -> void:
+	start_music()
 	memory_count=clampi(int(save_data.get("memory_count",0)),0,3)
 	defeated_count=clampi(int(save_data.get("defeated_count",0)),0,2)
 	reset_player()

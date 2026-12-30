@@ -34,6 +34,7 @@ Gamepad support refers to mapped gameplay inputs. Menus can also use standard Go
 - Original procedural meshes and shaders: painterly terrain, layered roof tiles, wind-driven grasses and foliage, water ripples, atmospheric clouds, toon character lighting and luminous sigils.
 - Third-person camera, collision, sprint/stamina, jump, dodge, sword combat, warning circles and hit effects.
 - Three memory scenes, two wardens, final story revelation and prologue completion.
+- Original ambient exploration score (Sound generated, crossfaded loop), procedural footsteps, wind and combat cues.
 - English/Korean, pause menu, title, contextual HUD, waypoint, checkpoint saves.
 - Native Windows export and browser preview export presets, deterministic functional smoke test, optional GPU-backed capture test.
 
@@ -54,8 +55,8 @@ Screenshots are written to Godot's user data captures folder (or a path supplied
 
 ## Status and scope
 
-This version is a **playable pre-alpha**, not a release-ready Steam game. The meshes are first-pass procedural assets rather than final sculpted / skeletal animated character assets. The headless gameplay test validates the flow, but headless mode cannot validate GPU rendering, shaders on real graphics hardware, or frame rate. Run the visual captures and test on PC before judging visual fidelity. Gameplay is approximately a short prologue, not a 3–6-hour adventure. No soundtrack, voice acting, full narrative chapters, cutscene character performance, save-slot UI, climbing, swimming, advanced inventory or Steam integration yet.
+This version is a **playable pre-alpha**, not a release-ready Steam game. The meshes are first-pass procedural assets rather than final sculpted / skeletal animated character assets. The headless gameplay test validates the flow, but headless mode cannot validate GPU rendering, shaders on real graphics hardware, or frame rate. Run the visual captures and test on PC before judging visual fidelity. Gameplay is approximately a short prologue, not a 3–6-hour adventure. No full adaptive soundtrack, voice acting, full narrative chapters, cutscene character performance, save-slot UI, climbing, swimming, advanced inventory or Steam integration yet.
 
-All included game code, authored story and procedural geometry/effects are original project material. No copied game assets or third-party audiovisual files are included. Review licenses and any AI-assisted asset disclosures before commercial release.
+All included game code, authored story and procedural geometry/effects are original project material. No copied game assets are included. The exploration score is an original AI-generated recording made specifically for this project; the edit is a cyclic overlap loop. Review licenses and any AI-assisted asset disclosures before commercial release.
 
 See [design bible](docs/DESIGN.md) for the creative direction and next milestones.
