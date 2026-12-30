@@ -45,7 +45,18 @@ func height_at(x: float,z: float) -> float:
 	return h
 
 func ground(p: Vector2) -> Vector3:
-	return Vector3(p.x,height_at(p.x,p.y),p.y)
+	# Interpolate the exact triangle used by the visible/collision terrain.
+	var step:=1.5
+	var x:=floorf(p.x/step)*step
+	var z:=floorf(p.y/step)*step
+	var u:=(p.x-x)/step
+	var v:=(p.y-z)/step
+	var a:=height_at(x,z)
+	var b:=height_at(x+step,z)
+	var c:=height_at(x,z+step)
+	var d:=height_at(x+step,z+step)
+	var h:=a+(b-a)*u+(c-a)*v if u+v<=1.0 else d+(c-d)*(1.0-u)+(b-d)*(1.0-v)
+	return Vector3(p.x,h,p.y)
 
 func _ready() -> void:
 	rng.seed= WORLD_SEED
@@ -58,11 +69,11 @@ func _ready() -> void:
 	stone_dark=Art.mat(Color("#737e76"))
 	trim=Art.mat(Color("#d0c9ad"))
 	moss=Art.mat(Color("#69754d"))
-	plaster=Art.mat(Color("#d0c6a6"))
+	plaster=Art.mat(Color("#c2b89b"))
 	timber=Art.mat(Color("#5e4938"))
-	roof=Art.mat(Color("#834d3c"))
+	roof=Art.mat(Color("#774737"))
 	metal=Art.mat(Color("#6e817b"),0.45)
-	tile_alt=Art.mat(Color("#9a5d43"))
+	tile_alt=Art.mat(Color("#9a5b43"))
 	glass_mat=Art.mat(Color("#243b39"))
 	amber_glass=Art.mat(Color("#ffdf88"),0.8,0.45)
 	teal=Art.mat(Color("#73e7d3"),0.45,1.4)
@@ -87,13 +98,13 @@ func _ready() -> void:
 
 func ground_color(x: float,z: float) -> Color:
 	var n := (terrain_noise.get_noise_2d(x+27,z-15)+1.0)*0.5
-	var broad := Color("#66864b").lerp(Color("#91ad60"),n)
+	var broad := Color("#4d743e").lerp(Color("#7e984e"),n)
 	var wet := smoothstep(7.0,15.0,Vector2(x,z).distance_to(POND))
-	broad=Color("#a3a276").lerp(broad,wet)
+	broad=Color("#84866c").lerp(broad,wet)
 	var path := 1.0-smoothstep(1.15,2.65,abs(x-path_x(z)))
 	var village_mask := (1.0-smoothstep(5.0,12.0,Vector2(x,z).distance_to(VILLAGE)))*0.52
 	var gate_mask := 1.0-smoothstep(5.0,11.0,Vector2(x,z).distance_to(GATE))
-	return broad.lerp(Color("#c3b68b"), maxf(path,maxf(village_mask,gate_mask*0.72)))
+	return broad.lerp(Color("#b19b72"), maxf(path,maxf(village_mask,gate_mask*0.72)))
 
 func build_terrain() -> void:
 	var st := SurfaceTool.new()
@@ -107,7 +118,7 @@ func build_terrain() -> void:
 			for q: Vector2 in [Vector2(x,z),Vector2(x+step,z),Vector2(x,z+step),Vector2(x+step,z),Vector2(x+step,z+step),Vector2(x,z+step)]:
 				st.set_color(ground_color(q.x,q.y))
 				st.set_uv(q/192.0)
-				st.add_vertex(ground(q))
+				st.add_vertex(Vector3(q.x,height_at(q.x,q.y),q.y))
 	st.index()
 	st.generate_normals()
 	var m := st.commit()
@@ -120,32 +131,48 @@ func build_terrain() -> void:
 		Art.collider(self,Vector3(0,5,sign_value*94),Vector3(190,32,2))
 
 func build_mountains() -> void:
-	var v := SurfaceTool.new()
-	v.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var col := Color("#718e91")
-	for k in 3:
-		var radius := 170.0+k*70.0
-		var peaks: Array[Vector3] = []
-		for i in range(65):
-			var t := float(i)*TAU/64.0
-			var h := 19.0 + rng.randf_range(6,26) + 19.0*pow(abs(sin(t*3.0+0.4)),3.0)
-			peaks.append(Vector3(cos(t)*radius,h+k*8,sin(t)*radius))
-		for i in 64:
-			var a := peaks[i]
-			var b := peaks[i+1]
-			var foot := Vector3(a.x*0.72,-9,a.z*0.72)
-			var foot2 := Vector3(b.x*0.72,-9,b.z*0.72)
-			var middle := (a+foot)*0.5+Vector3(0,3,0)
-			var tint := col.lerp(Color("#a2b6bc"),float(k)*0.27).lightened(rng.randf_range(-0.06,0.10))
-			for q: Vector3 in [foot,a,b,foot,b,foot2,foot,middle,a]:
-				v.set_color(tint)
-				v.set_smooth_group(-1)
-				v.add_vertex(q)
-	v.generate_normals()
-	var m := Art.mat(Color.WHITE)
-	m.vertex_color_use_as_albedo=true
-	m.cull_mode=BaseMaterial3D.CULL_DISABLED
-	Art.mesh(nature,v.commit(),m)
+	# Connected ridgelines with a foot, summit and backslope, not a wall of triangles.
+	for layer in 3:
+		var st:=SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var rings:=9
+		var segments:=144
+		var points: Array[Vector3]=[]
+		var colors:=PackedColorArray()
+		var radius:=141.0+layer*80.0
+		for j in range(rings+1):
+			var profile:=float(j)/rings
+			for i in range(segments+1):
+				var theta:=TAU*float(i)/segments
+				var dir:=Vector2(cos(theta),sin(theta))
+				var peak:=25.0+layer*10.0+19.0*pow(0.5+0.5*sin(theta*3.0+layer*1.7),2.0)
+				peak+=11.0*sin(theta*7.0+layer)+4.5*sin(theta*15.0+layer*2.0)
+				var ridge:=radius+9.0*sin(theta*4.0+layer*0.8)+5.0*sin(theta*9.0)
+				var r:=ridge+(profile-0.48)*(92.0+layer*15.0)
+				var hill:=pow(sin(profile*PI),1.75)
+				var h:=-5.0+peak*hill+5.0*sin(theta*11.0+profile*4.0)*hill
+				points.append(Vector3(dir.x*r,h,dir.y*r))
+				var bottom:=Color("#5b7974").lerp(Color("#819ea8"),layer*0.34)
+				var summit:=Color("#7b969c").lerp(Color("#adc3cf"),layer*0.35)
+				var tint:=bottom.lerp(summit,smoothstep(0.18,0.92,hill))
+				colors.append(tint.darkened(0.06+0.06*sin(theta*13.0+profile*3.0)))
+		for j in rings:
+			for i in segments:
+				var a:=j*(segments+1)+i
+				var b:=a+1
+				var c:=a+segments+1
+				var d:=c+1
+				for k: int in [a,c,b,b,c,d]:
+					st.set_color(colors[k])
+					st.add_vertex(points[k])
+		st.index()
+		st.generate_normals()
+		var m:=Art.mat(Color.WHITE)
+		m.vertex_color_use_as_albedo=true
+		m.cull_mode=BaseMaterial3D.CULL_DISABLED
+		# The distant landscape is color-graded independently from foreground sun.
+		m.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		Art.mesh(nature,st.commit(),m)
 
 func build_water() -> void:
 	var water := PlaneMesh.new()
@@ -213,8 +240,36 @@ func build_house(p: Vector2,yaw: float,s: float) -> void:
 	structures.add_child(n)
 	var w:=5.6
 	var d:=4.6
+	# Visible foundation follows the hill, with individually staggered stone courses.
+	var mortar:=Art.mat(Color("#696c63"))
+	var masonry:=Art.mat(Color("#929387"))
 	Art.box(n,Vector3(0,0.17,0),Vector3(w+0.22,0.6,d+0.25),stone_dark)
 	Art.box(n,Vector3(0,1.72,0),Vector3(w,2.8,d),plaster)
+	for side: float in [-1.0,1.0]:
+		for row in 2:
+			var y:=-0.055+row*0.27
+			for j in 8:
+				var x:=-2.55+j*0.73+(row%2)*0.08
+				Art.box(n,Vector3(x,y,side*2.438),Vector3(0.68,0.23,0.08),stone if j%3==0 else masonry)
+			for j in 6:
+				var z:=-1.94+j*0.75+(row%2)*0.09
+				Art.box(n,Vector3(side*2.92,y,z),Vector3(0.07,0.23,0.70),masonry if j%3==0 else stone_dark)
+		# Side elevations: posts, horizontal rails, diagonal braces, inset windows.
+		var x:=side*2.83
+		for h: float in [0.61,1.39,2.96]:
+			Art.box(n,Vector3(x,h,0),Vector3(0.14,0.13,4.63),timber)
+		for z: float in [-1.55,0.0,1.55]:
+			Art.box(n,Vector3(x,1.78,z),Vector3(0.14,2.52,0.14),timber)
+		for z: float in [-0.76,0.76]:
+			Art.box(n,Vector3(side*2.87,2.06,z),Vector3(0.13,0.96,0.97),timber)
+			Art.box(n,Vector3(side*2.95,2.06,z),Vector3(0.06,0.76,0.74),glass_mat)
+			Art.box(n,Vector3(side*2.99,2.06,z),Vector3(0.05,0.77,0.055),trim)
+			Art.box(n,Vector3(side*2.99,2.06,z),Vector3(0.05,0.05,0.75),trim)
+			Art.box(n,Vector3(side*2.99,1.55,z),Vector3(0.24,0.12,1.10),stone)
+			for k in [-1,1]:
+				Art.box(n,Vector3(side*2.96,2.06,z+k*0.56),Vector3(0.10,0.84,0.20),timber)
+		Art.beam(n,Vector3(x,0.69,-2.19),Vector3(x,1.30,-1.60),0.065,timber,0.065,4)
+		Art.beam(n,Vector3(x,0.69,2.19),Vector3(x,1.30,1.60),0.065,timber,0.065,4)
 	Art.collider(n,Vector3(0,1.55,0),Vector3(w,3.1,d))
 	for x: float in [-2.72,2.72]:
 		for z: float in [-2.24,2.24]:
@@ -239,16 +294,29 @@ func build_house(p: Vector2,yaw: float,s: float) -> void:
 		var angle:=side*-0.50
 		for row in 7:
 			for j in 9:
-				if row==5 and j==2 and s<0.9: continue
 				var x:=side*(0.23+row*0.46)
 				var y:=4.68-absf(x)*0.55
 				var z:=-2.42+j*0.60+(row%2)*0.08
-				var tile_mat:=roof if j%3!=0 else tile_alt
+				var tile_mat:=roof if (j*3+row*5)%7<5 else tile_alt
 				Art.box(n,Vector3(x,y,z),Vector3(0.55,0.095,0.63),tile_mat,Vector3(0,0,angle))
 		Art.beam(n,Vector3(side*3.08,3.0,-2.75),Vector3(side*3.08,3.0,2.75),0.11,timber)
 	Art.beam(n,Vector3(0,4.76,-2.76),Vector3(0,4.76,2.76),0.13,roof)
-	Art.box(n,Vector3(1.67,4.55,-1.2),Vector3(0.68,1.65,0.68),stone_dark)
-	Art.box(n,Vector3(1.67,5.38,-1.2),Vector3(0.89,0.20,0.89),trim)
+	Art.box(n,Vector3(1.67,4.42,-1.2),Vector3(0.52,1.31,0.55),mortar)
+	for row in 5:
+		var by:=3.91+row*0.25
+		for side: float in [-1.0,1.0]:
+			for j in 2:
+				var offset:=-0.135+j*0.27+(0.025 if row%2==0 else -0.025)
+				Art.box(n,Vector3(1.67+offset,by,-1.2+side*0.28),Vector3(0.25,0.22,0.10),masonry if (row+j)%3==0 else stone_dark)
+				Art.box(n,Vector3(1.67+side*0.28,by,-1.2+offset),Vector3(0.10,0.22,0.25),stone_dark if (row+j)%3==0 else masonry)
+	Art.box(n,Vector3(1.67,5.10,-1.2),Vector3(0.70,0.14,0.70),trim)
+	Art.box(n,Vector3(1.67,5.18,-1.2),Vector3(0.39,0.045,0.39),mortar)
+	for side: float in [-1.0,1.0]:
+		Art.beam(n,Vector3(0,4.65,side*2.42),Vector3(-3.04,3.02,side*2.42),0.07,timber,0.07,4)
+		Art.beam(n,Vector3(0,4.65,side*2.42),Vector3(3.04,3.02,side*2.42),0.07,timber,0.07,4)
+		Art.box(n,Vector3(0,3.69,side*2.36),Vector3(0.13,1.12,0.12),timber)
+		Art.box(n,Vector3(0,3.70,side*2.44),Vector3(0.44,0.46,0.12),glass_mat)
+		Art.box(n,Vector3(0,3.70,side*2.52),Vector3(0.06,0.46,0.07),trim)
 	# Crates, beams and overgrown stone entrance.
 	for i in 2:
 		var crate:=Vector3(2.1-i*0.75,0.35,2.92)
@@ -362,13 +430,13 @@ func build_landmarks() -> void:
 func grass_mesh() -> ArrayMesh:
 	var vertices:=PackedVector3Array()
 	var uv:=PackedVector2Array()
-	for j in 7:
-		var a:=TAU*j/7.0
+	for j in 9:
+		var a:=TAU*j/9.0
 		var dir:=Vector3(cos(a),0,sin(a))
 		var cross_dir:=Vector3(-sin(a),0,cos(a))
 		var base:=dir*rng.randf_range(0.02,0.19)
-		var h:=rng.randf_range(0.35,0.85)
-		var width:=rng.randf_range(0.023,0.055)
+		var h:=rng.randf_range(0.23,0.67)
+		var width:=rng.randf_range(0.012,0.035)
 		var mid:=base+dir*0.09+Vector3.UP*h*0.5
 		var tip:=base+dir*rng.randf_range(0.12,0.28)+Vector3.UP*h
 		for p: Vector3 in [base-cross_dir*width,mid-cross_dir*width*0.65,base+cross_dir*width,base+cross_dir*width,mid-cross_dir*width*0.65,mid+cross_dir*width*0.65,mid-cross_dir*width*0.65,tip,mid+cross_dir*width*0.65]:
@@ -381,7 +449,7 @@ func build_nature() -> void:
 	var grass_colors: Array[Color]=[]
 	var flower_trans: Array[Transform3D]=[]
 	var flower_colors: Array[Color]=[]
-	for i in 38000:
+	for i in 47000:
 		var x:=rng.randf_range(-83,83)
 		var z:=rng.randf_range(-86,75)
 		var p:=Vector2(x,z)
@@ -393,20 +461,42 @@ func build_nature() -> void:
 		var s:=rng.randf_range(0.55,1.26)
 		var basis:=Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(Vector3(s,s*rng.randf_range(0.7,1.22),s))
 		grass_trans.append(Transform3D(basis,g+Vector3(0,-0.035,0)))
-		var c:=Color("#6d9a47").lerp(Color("#b1b952"),rng.randf_range(0.0,0.75))
+		var c:=Color("#49733d").lerp(Color("#9ba351"),rng.randf_range(0.05,0.85))
 		grass_colors.append(c)
 		if i%29==0:
 			flower_trans.append(Transform3D(basis,g+Vector3(0,0.21*s,0)))
 			flower_colors.append([Color("#f8e7ac"),Color("#c6b2e0"),Color("#e3c46b"),Color("#fdf4db")][rng.randi_range(0,3)])
-	Art.multimesh(nature,grass_mesh(),Art.shader("res://shaders/grass.gdshader"),grass_trans,grass_colors)
-	var flower:=SphereMesh.new()
-	flower.height=0.07
-	flower.radius=0.10
-	flower.radial_segments=6
-	flower.rings=2
+	Art.multimesh_cells(nature,grass_mesh(),Art.shader("res://shaders/grass.gdshader"),grass_trans,grass_colors)
+	var bloom:=SurfaceTool.new()
+	bloom.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var petal_mesh:=SphereMesh.new()
+	petal_mesh.height=0.047
+	petal_mesh.radius=0.075
+	petal_mesh.radial_segments=7
+	petal_mesh.rings=3
+	for j in 5:
+		var a:=TAU*j/5.0
+		bloom.append_from(petal_mesh,0,Transform3D(Basis(Vector3.UP,-a),Vector3(cos(a)*0.086,0,sin(a)*0.086)))
 	var flower_mat:=Art.mat(Color.WHITE)
 	flower_mat.vertex_color_use_as_albedo=true
-	Art.multimesh(nature,flower,flower_mat,flower_trans,flower_colors)
+	Art.multimesh_cells(nature,bloom.commit(),flower_mat,flower_trans,flower_colors)
+	var center_mesh:=SphereMesh.new()
+	center_mesh.height=0.07
+	center_mesh.radius=0.044
+	center_mesh.rings=3
+	center_mesh.radial_segments=8
+	Art.multimesh_cells(nature,center_mesh,Art.mat(Color("#e1b95d")),flower_trans)
+	var stems: Array[Transform3D]=[]
+	for t in flower_trans:
+		var stem:=t
+		stem.origin.y-=0.12*t.basis.get_scale().y
+		stems.append(stem)
+	var stem_mesh:=CylinderMesh.new()
+	stem_mesh.height=0.26
+	stem_mesh.top_radius=0.009
+	stem_mesh.bottom_radius=0.013
+	stem_mesh.radial_segments=5
+	Art.multimesh_cells(nature,stem_mesh,Art.mat(Color("#527343")),stems)
 	var rock_shape:=Art.rock_mesh(rng)
 	var rock_mat:=Art.mat(Color("#89948a"))
 	rock_mat.vertex_color_use_as_albedo=true
@@ -421,19 +511,19 @@ func build_nature() -> void:
 		var scale_vec:=Vector3(scale_value*1.2,scale_value*0.65,scale_value)
 		rock_trans.append(Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(scale_vec),ground(p)+Vector3(0,scale_value*0.12,0)))
 		rock_colors.append(Color.WHITE.lerp(Color("#92a47c"),rng.randf()*0.6))
-	Art.multimesh(nature,rock_shape,rock_mat,rock_trans,rock_colors,true)
+	Art.multimesh_cells(nature,rock_shape,rock_mat,rock_trans,rock_colors,true)
 	var trees: Array[Vector2]=[Vector2(-9,35),Vector2(9,40),Vector2(14,25),Vector2(-13,27),Vector2(-19,0),Vector2(16,-14),Vector2(-10,-18),Vector2(13,-30)]
 	for i in 156:
 		var p:=Vector2(rng.randf_range(-82,82),rng.randf_range(-88,70))
 		if absf(p.x-path_x(p.y))<8 or p.distance_to(POND)<16 or p.distance_to(GATE)<15 or p.distance_to(VILLAGE)<14: continue
 		if absf(p.x)<21 and rng.randf()<0.68: continue
 		trees.append(p)
-	var foliage:=Art.rock_mesh(rng,5,11)
+	var foliage:=Art.canopy_mesh(9,15)
 	var leafmat:=Art.shader("res://shaders/foliage.gdshader")
 	var leafmat2:=Art.shader("res://shaders/foliage.gdshader")
-	leafmat.set_shader_parameter("base_color",Color("#4e7542"))
-	leafmat2.set_shader_parameter("base_color",Color("#7d9a4d"))
-	var bark:=Art.mat(Color("#786448"))
+	leafmat.set_shader_parameter("base_color",Color("#42663d"))
+	leafmat2.set_shader_parameter("base_color",Color("#68854a"))
+	var bark:=Art.mat(Color("#685641"))
 	var trunk_mat:=Art.mat(Color("#504d39"))
 	var crown1: Array[Transform3D]=[]
 	var crown2: Array[Transform3D]=[]
@@ -446,18 +536,29 @@ func build_nature() -> void:
 		Art.beam(nature,base,base+Vector3.UP*h*0.55+lean*0.4,radius,bark,radius*0.6,7)
 		Art.beam(nature,base+Vector3.UP*h*0.55+lean*0.4,end,radius*0.64,bark,radius*0.13,7)
 		Art.collider(nature,base+Vector3.UP*h*0.40,Vector3(radius*1.7,h*0.8,radius*1.7))
-		for j in 5:
-			var a:=j*TAU/5.0+rng.randf_range(-0.22,0.22)
+		for j in 4:
+			var root_angle:=j*TAU/4.0+0.3
+			var root_xz:=Vector2(cos(root_angle),sin(root_angle))*radius*2.8
+			Art.beam(nature,base+Vector3.UP*0.27,ground(p+root_xz),radius*0.46,bark,0.02,6)
+		for j in 6:
+			var a:=j*TAU/6.0+rng.randf_range(-0.22,0.22)
 			var branch:=Vector3(cos(a)*h*0.27,h*rng.randf_range(0.68,0.85),sin(a)*h*0.27)
 			Art.beam(nature,base+Vector3.UP*h*0.48,base+branch,radius*0.42,trunk_mat,radius*0.08,6)
 			var sz:=h*rng.randf_range(0.25,0.37)
-			var t:=Transform3D(Basis(Vector3.UP,a).scaled(Vector3(sz*1.2,sz*0.77,sz)),base+branch+Vector3.UP*0.5)
+			var t:=Transform3D(Basis(Vector3.UP,a).scaled(Vector3(sz*1.13,sz*0.86,sz)),base+branch+Vector3.UP*0.5)
 			crown1.append(t)
-			var top:=Transform3D(Basis(Vector3.UP,a+1.0).scaled(Vector3(sz*0.85,sz*0.62,sz*0.89)),base+branch+Vector3.UP*1.2)
+			var top:=Transform3D(Basis(Vector3.UP,a+1.0).scaled(Vector3(sz*0.80,sz*0.75,sz*0.87)),base+branch+Vector3.UP*1.08+Vector3(cos(a)*0.15,0,sin(a)*0.15))
 			crown2.append(top)
 		crown2.append(Transform3D(Basis.IDENTITY.scaled(Vector3(h*0.31,h*0.27,h*0.31)),end+Vector3.UP*0.52))
-	Art.multimesh(nature,foliage,leafmat,crown1,[],true)
-	Art.multimesh(nature,foliage,leafmat2,crown2,[],true)
+	# Low brush at the edge of the meadow adds depth without blocking the path.
+	for i in 330:
+		var p:=Vector2(rng.randf_range(-55,55),rng.randf_range(-77,69))
+		if absf(p.x-path_x(p.y))<3.5 or p.distance_to(VILLAGE)<12 or p.distance_to(POND)<15 or p.distance_to(GATE)<14: continue
+		var r:=rng.randf_range(0.30,0.84)
+		crown1.append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(r,r*0.59,r)),ground(p)+Vector3.UP*r*0.29))
+		crown2.append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3(r*0.63,r*0.66,r*0.68)),ground(p)+Vector3(r*0.3,r*0.58,0)))
+	Art.multimesh_cells(nature,foliage,leafmat,crown1,[],true)
+	Art.multimesh_cells(nature,foliage,leafmat2,crown2,[],true)
 
 func build_dust() -> void:
 	var particles:=GPUParticles3D.new()

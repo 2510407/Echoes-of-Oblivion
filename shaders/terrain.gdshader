@@ -12,8 +12,14 @@ void vertex() {
  tint=COLOR.rgb;
 }
 void fragment() {
- float tex=noise(world_pos.xz*3.4)*0.55+noise(world_pos.xz*15.0)*0.25+noise(world_pos.xz*0.23)*0.2;
- vec3 shaded=tint*(0.86+tex*0.28);
+ float broad=noise(world_pos.xz*0.36);
+ float brush=noise(world_pos.xz*2.4+noise(world_pos.xz*0.7)*1.65);
+ float grain=noise(world_pos.xz*15.0);
+ float fleck=smoothstep(0.82,0.97,noise(world_pos.xz*8.1));
+ float tex=0.64+broad*0.19+brush*0.17+grain*0.09;
+ vec3 shaded=tint*tex;
+ shaded=mix(shaded,shaded*vec3(0.58,0.63,0.54),fleck*0.36);
+ shaded=mix(shaded,shaded*vec3(1.07,0.98,0.80),smoothstep(0.57,0.88,broad)*0.22);
  ALBEDO=shaded;
  ROUGHNESS=0.98;
  SPECULAR=0.07;

@@ -11,9 +11,9 @@ void vertex() {
  VERTEX.z+=bend*(0.06*s);
  blade_tint=COLOR.rgb;
  height_along=clamp(UV.y,0.0,1.0);
- NORMAL=normalize(vec3(NORMAL.x*0.25,1.0,NORMAL.z*0.25));
+ NORMAL=normalize(vec3(NORMAL.x*0.36,0.82,NORMAL.z*0.36));
 }
 void fragment(){
- ALBEDO=blade_tint*mix(vec3(0.58,0.69,0.65),vec3(1.13,1.12,0.82),height_along);
+ ALBEDO=blade_tint*mix(vec3(0.45,0.58,0.49),vec3(0.88,0.98,0.75),height_along);
  ROUGHNESS=1.0;
 }

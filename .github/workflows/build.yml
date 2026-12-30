@@ -47,7 +47,7 @@ jobs:
           test -s build/windows/EchoesOfOblivion.pck
       - uses: actions/upload-artifact@v4
         with:
-          name: Echoes-of-Oblivion-Windows-v0.1.0
+          name: Echoes-of-Oblivion-Windows-v0.2.0
           path: build/windows/
           if-no-files-found: error
       - name: Export web preview
@@ -61,7 +61,7 @@ jobs:
           test -s build/web/index.pck
       - uses: actions/upload-artifact@v4
         with:
-          name: Echoes-of-Oblivion-Web-v0.1.0
+          name: Echoes-of-Oblivion-Web-v0.2.0
           path: build/web/
           if-no-files-found: error
       - name: Capture in-engine visual checks

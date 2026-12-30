@@ -1,6 +1,12 @@
 # ECHOES OF OBLIVION / 망각의 메아리
 
-**v0.1.0 — Vale of Ash | playable pre-alpha vertical slice**
+**v0.2.0 — Vale of Ash | playable pre-alpha vertical slice**
+
+### v0.2.0 — Grounded traveler and environment art pass
+- Actual terrain triangle sampling, planted boot correction, lower collision margin and a contact shadow.
+- Revised outdoor light, textured terrain and vegetation, connected mountain ridges, village facade details and new flower/brush meshes.
+- Layered character costume and blade details, more compact HUD, compatible v0.1.0 saves.
+- Automated smoke test now measures standing and moving boot-clearance.
 
 An original third-person fantasy story adventure about a traveler who remembers people the world has erased. This repository is the foundation for a Windows PC indie game, not a recreation of another title. A short complete prologue takes the player from an abandoned road through a deserted village to a forgotten gate.
 

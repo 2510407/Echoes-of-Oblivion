@@ -2,7 +2,7 @@ extends Node3D
 
 enum State {TITLE,PLAY,STORY,PAUSE,ENDING}
 const SAVE_PATH:="user://echoes_prologue.json"
-const VERSION:="0.1.0"
+const VERSION:="0.2.0"
 var state:=State.TITLE
 var valley: Valley
 var player: Traveler
@@ -53,7 +53,7 @@ func _ready() -> void:
 	add_child(valley)
 	player=Traveler.new()
 	add_child(player)
-	spawn_position=valley.ground(Valley.START)+Vector3(0,0.22,0)
+	spawn_position=valley.ground(Valley.START)+Vector3(0,0.025,0)
 	player.position=spawn_position
 	player.swung.connect(on_attack)
 	player.hit_taken.connect(on_player_hit)
@@ -99,36 +99,36 @@ func setup_environment() -> void:
 	sky.process_mode=Sky.PROCESS_MODE_REALTIME
 	env.sky=sky
 	env.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color=Color("#b6d7df")
-	env.ambient_light_energy=0.68
+	env.ambient_light_color=Color("#b0c7d3")
+	env.ambient_light_energy=0.43
 	env.tonemap_mode=Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure=1.1
+	env.tonemap_exposure=0.87
 	env.fog_enabled=true
-	env.fog_light_color=Color("#b0c7cc")
+	env.fog_light_color=Color("#a3becb")
 	env.fog_light_energy=1.0
-	env.fog_density=0.0062
-	env.fog_aerial_perspective=0.32
+	env.fog_density=0.0034
+	env.fog_aerial_perspective=0.18
 	env.fog_sky_affect=0.32
 	env.glow_enabled=true
-	env.glow_intensity=0.33
+	env.glow_intensity=0.20
 	env.glow_bloom=0.16
 	var sun:=DirectionalLight3D.new()
 	sun.name="Late afternoon sun"
-	sun.rotation_degrees=Vector3(-47,-35,0)
-	sun.light_color=Color("#fff0cb")
-	sun.light_energy=1.35
+	sun.rotation_degrees=Vector3(-39,-35,0)
+	sun.light_color=Color("#ffe8c9")
+	sun.light_energy=0.82
 	sun.shadow_enabled=true
 	sun.directional_shadow_max_distance=90.0
 	sun.directional_shadow_split_1=0.12
 	sun.directional_shadow_split_2=0.30
 	sun.directional_shadow_split_3=0.60
-	sun.shadow_bias=0.13
-	sun.shadow_normal_bias=0.8
+	sun.shadow_bias=0.035
+	sun.shadow_normal_bias=0.25
 	add_child(sun)
 	var fill:=DirectionalLight3D.new()
 	fill.rotation_degrees=Vector3(-28,146,0)
 	fill.light_color=Color("#b0d5db")
-	fill.light_energy=0.32
+	fill.light_energy=0.12
 	add_child(fill)
 
 func setup_music() -> void:
@@ -185,7 +185,7 @@ func load_save() -> void:
 	var f:=FileAccess.open(SAVE_PATH,FileAccess.READ)
 	if f==null: return
 	var value: Variant=JSON.parse_string(f.get_as_text())
-	if value is Dictionary and value.get("version","")==VERSION:
+	if value is Dictionary and value.get("version","") in ["0.1.0",VERSION]:
 		save_data=value
 
 func write_save() -> void:
@@ -232,6 +232,8 @@ func restore_memories() -> void:
 
 func reset_player() -> void:
 	player.position=spawn_position
+	player.settle_pending=true
+	player.model.position.y=0.0
 	player.velocity=Vector3.ZERO
 	player.hp=Traveler.MAX_HP
 	player.stamina=100.0
@@ -498,11 +500,32 @@ func smoke_test() -> void:
 	Input.action_release("move_forward")
 	assert(player.position.distance_to(initial)>0.5,"Player should move")
 	assert(player.is_on_floor(),"Player should stand on the terrain")
+	assert(absf(player.sole_clearance)<0.04,"Walking boot must meet the ground: %f" % player.sole_clearance)
+	print("GROUND PASS: walking sole clearance %.4f m" % player.sole_clearance)
+	for i in range(35): await get_tree().physics_frame
+	assert(absf(player.sole_clearance)<0.04,"Idle foot must meet the ground: %f" % player.sole_clearance)
+	print("GROUND PASS: standing sole clearance %.4f m" % player.sole_clearance)
 	var old_y:=player.position.y
 	Input.action_press("jump")
 	for i in range(8): await get_tree().physics_frame
 	Input.action_release("jump")
 	assert(player.position.y>old_y+0.15,"Jump needs real upward motion")
+	assert(not player.is_on_floor(),"Ground correction must not prevent jumping")
+	for i in range(80): await get_tree().physics_frame
+	assert(player.is_on_floor() and absf(player.sole_clearance)<0.04,"Boot must meet the ground after landing")
+	player.position=valley.ground(Vector2(21,35))+Vector3.UP*0.3
+	player.velocity=Vector3.ZERO
+	for i in range(30): await get_tree().physics_frame
+	assert(player.is_on_floor() and absf(player.sole_clearance)<0.04,"Slope boot clearance: %f" % player.sole_clearance)
+	print("GROUND PASS: hillside sole clearance %.4f m" % player.sole_clearance)
+	Input.action_press("dodge")
+	for i in range(5): await get_tree().physics_frame
+	Input.action_release("dodge")
+	assert(player.dodge_timer>0.0,"Dodge should trigger")
+	assert(absf(player.sole_clearance)<0.05,"Dodge should remain above the ground")
+	for i in range(36): await get_tree().physics_frame
+	reset_player()
+	for i in range(10): await get_tree().physics_frame
 	pause_game()
 	assert(not player.enabled and state==State.PAUSE)
 	resume()
@@ -549,6 +572,14 @@ func capture_test() -> void:
 	await get_tree().create_timer(1.5).timeout
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(folder.path_join("03-village.png"))
+	camera_yaw=1.22
+	camera_pitch=0.09
+	camera_distance=3.3
+	await get_tree().create_timer(1.4).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(folder.path_join("05-ground-contact.png"))
+	camera_distance=5.6
+	camera_pitch=0.22
 	memory_count=3; restore_memories(); setup_wardens()
 	player.position=valley.ground(Vector2(0,-41))+Vector3(0,0.3,5.0)
 	camera_yaw=0

@@ -101,6 +101,30 @@ static func rock_mesh(rng: RandomNumberGenerator, rings := 5, sides := 9) -> Arr
 	st.generate_normals()
 	return st.commit()
 
+# Smooth, asymmetric crown mesh with smaller undulations for a painted silhouette.
+static func canopy_mesh(rings: int,sides: int) -> ArrayMesh:
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var points: Array[Vector3]=[]
+	for j in range(rings+1):
+		var a:=PI*float(j)/rings
+		for i in sides:
+			var t:=TAU*float(i)/sides
+			var r:=1.0+0.09*cos(t*5.0+a*3.0)*sin(a)+0.065*sin(t*9.0-a*4.0)*sin(a)
+			points.append(Vector3(sin(a)*cos(t)*r,cos(a)*(0.84+0.07*cos(t*3.0)*sin(a)),sin(a)*sin(t)*r))
+	for j in rings:
+		for i in sides:
+			var a:=j*sides+i
+			var b:=j*sides+(i+1)%sides
+			var c:=(j+1)*sides+i
+			var d:=(j+1)*sides+(i+1)%sides
+			for k: int in [a,c,b,b,c,d]:
+				st.set_color(Color.WHITE)
+				st.add_vertex(points[k])
+	st.index()
+	st.generate_normals()
+	return st.commit()
+
 static func multimesh(parent: Node3D, shape: Mesh, material: Material, transforms: Array[Transform3D], colors: Array[Color] = [], shadows := false) -> MultiMeshInstance3D:
 	var m := MultiMesh.new()
 	m.transform_format = MultiMesh.TRANSFORM_3D
@@ -116,6 +140,22 @@ static func multimesh(parent: Node3D, shape: Mesh, material: Material, transform
 	n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(n)
 	return n
+
+# Small spatial batches allow the camera to skip plants outside its frustum.
+static func multimesh_cells(parent: Node3D,shape: Mesh,material: Material,transforms: Array[Transform3D],colors: Array[Color]=[],shadows:=false) -> void:
+	var groups: Dictionary={}
+	for i in transforms.size():
+		var p:=transforms[i].origin
+		var cell:=Vector2i(floori(p.x/20.0),floori(p.z/20.0))
+		if not groups.has(cell): groups[cell]=[]
+		groups[cell].append(i)
+	for group: Array in groups.values():
+		var local_transforms: Array[Transform3D]=[]
+		var local_colors: Array[Color]=[]
+		for index: int in group:
+			local_transforms.append(transforms[index])
+			if not colors.is_empty(): local_colors.append(colors[index])
+		multimesh(parent,shape,material,local_transforms,local_colors,shadows)
 
 # Bake many immobile props into material / spatial-cell batches. Keep collisions
 # independent; never bake animated, shader-driven or MultiMesh geometry.
