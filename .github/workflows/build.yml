@@ -1,0 +1,79 @@
+name: Prologue builds
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test-and-export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GODOT_VERSION: "4.8"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot and export templates
+        shell: bash
+        run: |
+          set -euxo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
+          curl --fail --location --retry 3 "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          mkdir -p "$HOME/.local/bin"
+          install -m 755 "/tmp/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" "$HOME/.local/bin/godot"
+          curl --fail --location --retry 3 "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -o /tmp/templates.zip
+          unzip -q /tmp/templates.zip -d /tmp/godot-templates
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mv /tmp/godot-templates/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Import and functional smoke test
+        shell: bash
+        run: |
+          set -o pipefail
+          godot --headless --editor --path . --import --quit 2>&1 | tee import.log
+          ! grep -E 'SCRIPT ERROR:|Parse Error:' import.log
+          godot --headless --path . -- --smoke-test 2>&1 | tee smoke.log
+          grep -q 'SMOKE PASS' smoke.log
+          ! grep -E 'SCRIPT ERROR:|Parse Error:|^ERROR:' smoke.log
+      - name: Export Windows and web previews
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p build/windows build/web
+          godot --headless --path . --export-release "Windows Desktop" build/windows/EchoesOfOblivion.exe
+          godot --headless --path . --export-release "Web Preview" build/web/index.html
+          test -s build/windows/EchoesOfOblivion.exe
+          test -s build/windows/EchoesOfOblivion.pck
+          test -s build/web/index.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Echoes-of-Oblivion-Windows-v0.1.0
+          path: build/windows/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Echoes-of-Oblivion-Web-v0.1.0
+          path: build/web/
+          if-no-files-found: error
+      - name: Capture in-engine visual checks
+        shell: bash
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgl1-mesa-dri
+          mkdir -p "$GITHUB_WORKSPACE/captures"
+          timeout 240 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-method gl_compatibility --resolution 1280x720 -- --visual-test "--screenshot-dir=$GITHUB_WORKSPACE/captures" 2>&1 | tee visual.log
+          test -s captures/02-valley.png
+          ! grep -E 'SHADER ERROR:|SCRIPT ERROR:|Parse Error:' visual.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Echoes-visual-and-test-evidence
+          path: |
+            captures/
+            import.log
+            smoke.log
+            visual.log
+          if-no-files-found: warn
