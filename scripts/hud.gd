@@ -162,7 +162,7 @@ func _draw()->void:
 		text_at("CINDERWOOD",Vector2(x,wh.y*0.28+130),17,GOLD,true)
 		text_at("The world has forgotten your name.",Vector2(x,wh.y*0.28+165),16,MUTE,true)
 		button("start",Rect2(x-165,wh.y*0.68,330,55),"BEGIN JOURNEY",true)
-		text_at("ARPG PROTOTYPE   /   v0.5.0",Vector2(x,wh.y-30),12,MUTE,true)
+		text_at("ARPG PROTOTYPE   /   v0.5.1",Vector2(x,wh.y-30),12,MUTE,true)
 		return
 	if mode=="dead" or mode=="victory":
 		draw_rect(Rect2(Vector2.ZERO,wh),Color(0.005,0.015,0.019,0.75))
@@ -230,7 +230,7 @@ func _draw()->void:
 	if nearby_action!="":
 		var action_rect:=Rect2(wh.x*.5-127,wh.y-171,254,47)
 		button("interact",action_rect,nearby_action if touch_mode else "[E] "+nearby_action,true)
-	text_at("v0.5.0",Vector2(wh.x-67,wh.y-10),10,MUTE)
+	text_at("v0.5.1",Vector2(wh.x-67,wh.y-10),10,MUTE)
 	if inventory_open:draw_inventory(wh)
 	elif map_open:draw_map_screen(wh)
 

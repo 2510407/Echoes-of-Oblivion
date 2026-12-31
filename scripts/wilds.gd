@@ -10,10 +10,10 @@ const CAMPS:Array[Vector3]=[Vector3(-18,0,99),Vector3(18,0,96),Vector3(4,0,83)]
 var rng:=RandomNumberGenerator.new()
 var stone:ShaderMaterial
 var slate:ShaderMaterial
-var wood:StandardMaterial3D
-var timber:StandardMaterial3D
-var plaster:StandardMaterial3D
-var shingle:StandardMaterial3D
+var wood:Material
+var timber:Material
+var plaster:Material
+var shingle:Material
 var metal:StandardMaterial3D
 var warm:StandardMaterial3D
 var cloth:StandardMaterial3D
@@ -37,16 +37,16 @@ static func road_x(z:float)->float:return 5.0*sin((z-100.0)*.10)
 
 func _ready()->void:
 	rng.seed=853131
-	stone=CryptArt.stone(Color("#706c5b"),.6,1.0)
-	slate=CryptArt.stone(Color("#4b5751"),.38,1.35)
-	wood=Art.mat(Color("#5d4935"))
-	timber=Art.mat(Color("#332e27"))
-	plaster=Art.mat(Color("#938875"))
-	shingle=Art.mat(Color("#524d48"))
+	stone=CryptArt.stone(Color("#666c64"),.68,1.2)
+	slate=CryptArt.stone(Color("#414f4f"),.42,1.35)
+	wood=surface(Color("#776048"),.82)
+	timber=surface(Color("#45352b"),.9)
+	plaster=surface(Color("#b0a393"),.05)
+	shingle=surface(Color("#555652"),.42)
 	metal=Art.mat(Color("#67645a"),.72)
 	warm=Art.mat(Color("#e7a65b"),.88,1.4)
 	cloth=Art.mat(Color("#795548"))
-	var ground:=PlaneMesh.new();ground.size=BOUNDS.size+Vector2(8,8)
+	var ground:=PlaneMesh.new();ground.size=BOUNDS.size+Vector2(44,44)
 	var mat:=Art.shader("res://shaders/wild_ground.gdshader")
 	Art.mesh(self,ground,mat,Vector3(BOUNDS.get_center().x,0,BOUNDS.get_center().y))
 	Art.collider(self,Vector3(0,-.22,100),Vector3(BOUNDS.size.x,.44,BOUNDS.size.y))
@@ -69,6 +69,11 @@ func _ready()->void:
 	fire_pit(Vector3(-.6,0,125.2))
 	waypost(Vector3(3.4,0,114.2))
 	waypost(Vector3(0,0,95.6))
+	# Small built-world details: uneven stone paving, supplies and warm lamps.
+	village_detail()
+	lantern(Vector3(-3.4,0,115.9));lantern(Vector3(6.5,0,124.3))
+	lantern(Vector3(-5.4,0,128.8));lantern(Vector3(3,0,72.0))
+	lantern(Vector3(-14.6,0,102.1))
 	# Three open field sites, with low ruins that do not obscure combat.
 	ruin(CAMPS[0],false)
 	ruin(CAMPS[1],true)
@@ -76,10 +81,74 @@ func _ready()->void:
 	entrance(ENTRY)
 	# Broken walls, boulders and trees mostly outside the road corridor.
 	scatter()
+	scatter_border()
 	build_nature()
 	# Batch scenery only, not animated lights/fire or the foliage MultiMeshes.
 	Art.batch_static(self)
 	for l:Label3D in labels:l.visible=true
+
+func surface(col:Color,grain:float)->ShaderMaterial:
+	var m:=Art.shader("res://shaders/wild_surface.gdshader")
+	m.set_shader_parameter("pigment",col);m.set_shader_parameter("grain",grain)
+	return m
+
+func village_detail()->void:
+	var cobble:=CryptArt.stone(Color("#60665c"),.47,1.5)
+	for i in 104:
+		var p:=Vector3(rng.randf_range(-6.2,7.2),0,rng.randf_range(117.0,129.7))
+		if not free_at(p,.22):continue
+		var sc:=rng.randf_range(.23,.57)
+		CryptArt.block(self,p+Vector3.UP*.025,Vector3(sc,.06,sc*rng.randf_range(.6,1.5)),cobble,Vector3(0,rng.randf()*TAU,0))
+	for p:Vector3 in [Vector3(-6.1,0,125.3),Vector3(5.9,0,125.4),Vector3(8.4,0,119.4),Vector3(-6.8,0,116.1)]:
+		for j in 2:
+			var n:=CryptArt.pivot(self,p+Vector3(j*.55,0,-j*.37));n.rotation.y=rng.randf()*TAU
+			Art.cone(n,Vector3(0,.32,0),.64,.28,.30,wood,12)
+			Art.cone(n,Vector3(0,.34,0),.37,.32,.32,wood,12)
+			for y:float in [.14,.51]:Art.cone(n,Vector3(0,y,0),.054,.325,.325,metal,12)
+			Art.cone(n,Vector3(0,.65,0),.06,.285,.285,timber,12)
+			reserve(n.position,.34)
+	for p:Vector3 in [Vector3(-4.65,0,125.9),Vector3(3.6,0,127.4),Vector3(-5.1,0,118.1)]:
+		var n:=CryptArt.pivot(self,p)
+		for i in 2:
+			Art.box(n,Vector3(i*.65,.27,0),Vector3(.6,.54,.61),wood)
+			for x:float in [-.23,.23]:Art.box(n,Vector3(i*.65+x,.27,.319),Vector3(.06,.54,.05),timber)
+			Art.box(n,Vector3(i*.65,.27,.33),Vector3(.64,.07,.06),timber,Vector3(0,0,.62))
+		reserve(p,.6)
+
+func lantern(p:Vector3)->void:
+	var n:=CryptArt.pivot(self,p)
+	CryptArt.block(n,Vector3(0,.12,0),Vector3(.45,.24,.42),stone)
+	Art.box(n,Vector3(0,1.16,0),Vector3(.14,2.15,.14),timber)
+	Art.beam(n,Vector3(0,2.15,0),Vector3(.45,2.15,0),.055,timber,.055,5)
+	Art.beam(n,Vector3(.45,2.15,0),Vector3(.45,1.89,0),.035,metal,.035,6)
+	CryptArt.block(n,Vector3(.45,1.71,0),Vector3(.34,.38,.32),warm)
+	for x:float in [-.17,.17]:
+		for z:float in [-.16,.16]:Art.box(n,Vector3(.45+x,1.71,z),Vector3(.037,.41,.037),metal)
+	CryptArt.block(n,Vector3(.45,1.48,0),Vector3(.41,.09,.39),metal)
+	CryptArt.block(n,Vector3(.45,1.95,0),Vector3(.44,.12,.42),metal)
+	var l:=OmniLight3D.new();l.position=Vector3(.45,1.7,0);l.light_color=Color("#ffb55e");l.light_energy=1.5;l.omni_range=4.2
+	n.add_child(l);reserve(p,.26)
+
+func scatter_border()->void:
+	# Dress the scenery beyond the collision boundary so the fixed camera sees
+	# forest and dark ridgelines rather than the edge of a ground plane.
+	for i in 100:
+		var side:=i%4
+		var p:=Vector3.ZERO
+		match side:
+			0:p=Vector3(rng.randf_range(-42,42),0,rng.randf_range(58,63.5))
+			1:p=Vector3(rng.randf_range(-42,42),0,rng.randf_range(136.5,144))
+			2:p=Vector3(rng.randf_range(-43,-34),0,rng.randf_range(61,140))
+			3:p=Vector3(rng.randf_range(34,43),0,rng.randf_range(61,140))
+		var h:=rng.randf_range(3.2,6.2);var w:=h*rng.randf_range(.32,.41)
+		if i%3==0:
+			rock_data.append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3(w*1.8,h*.65,w*1.5)),p+Vector3.UP*h*.26))
+			rock_colors.append(Color(.59,.69,.64))
+		else:
+			foliage_data.append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3(w,h,w)),p))
+			foliage_colors.append(Color(.76,.84,.72))
+			trunk_data.append(Transform3D(Basis.IDENTITY.scaled(Vector3(h*.11,h,h*.11)),p))
+			trunk_colors.append(Color(.7,.72,.69))
 
 func has_ground(p:Vector3)->bool:return BOUNDS.has_point(Vector2(p.x,p.z))
 
@@ -140,6 +209,16 @@ func cottage(p:Vector3,sz:Vector2,rot:float,variant:int)->void:
 			Art.box(n,Vector3(x,1.56,face+side*.10),Vector3(.055,.68,.035),timber)
 			Art.box(n,Vector3(x,1.56,face+side*.10),Vector3(.68,.055,.035),timber)
 			Art.box(n,Vector3(x,1.08,face),Vector3(1.0,.13,.32),wood)
+	for side:float in [-1,1]:
+		var xx:=side*(w*.5+.06)
+		for z:float in [-d*.27,d*.27]:
+			Art.box(n,Vector3(xx,1.48,z),Vector3(.15,.79,.82),timber)
+			Art.box(n,Vector3(xx+side*.08,1.48,z),Vector3(.032,.54,.58),warm)
+			Art.box(n,Vector3(xx+side*.10,1.48,z),Vector3(.05,.55,.055),timber)
+			Art.box(n,Vector3(xx+side*.10,1.48,z),Vector3(.05,.055,.60),timber)
+			Art.box(n,Vector3(xx,1.04,z),Vector3(.32,.13,.93),wood)
+		Art.beam(n,Vector3(xx,.55,-d*.45),Vector3(xx,base+.13,d*.45),.085,timber,.085,4)
+		Art.box(n,Vector3(xx,base*.5,0),Vector3(.14,base,.16),timber)
 	# Actual roof planes plus shingle bands and ridge beam.
 	var rw:=w+.66;var rd:=d+.74;var roof_h:=1.38 if variant!=2 else 1.05
 	roof_mesh(n,rw,rd,base+.22,roof_h,shingle)
@@ -151,7 +230,10 @@ func cottage(p:Vector3,sz:Vector2,rot:float,variant:int)->void:
 			var x:=sign_value*rw*.5*f
 			var y:=base+.23+roof_h*(1-f)
 			var rot_z:float=-sign_value*slope
-			CryptArt.block(n,Vector3(x,y+.055,0),Vector3(slen/7+.045,.09,rd+.02),shingle,Vector3(0,0,rot_z))
+			for col in 9:
+				var zz:float=-rd*.5+(float(col)+.5)*rd/9.
+				zz+=.06*sin(float(row)*PI*.5)
+				CryptArt.block(n,Vector3(x,y+.062,zz),Vector3(slen/7+.033,.062,rd/9.-.012),shingle,Vector3(0,0,rot_z))
 		for z:float in [-rd*.5,rd*.5]:
 			Art.beam(n,Vector3(0,base+.24+roof_h,z),Vector3(sign_value*rw*.5,base+.24,z),.105,timber,.08,4)
 	Art.beam(n,Vector3(0,base+.29+roof_h,-rd*.51),Vector3(0,base+.29+roof_h,rd*.51),.11,timber,.11,5)
@@ -214,8 +296,14 @@ func fire_pit(p:Vector3)->void:
 		var a:=TAU*j/3.
 		Art.beam(n,Vector3(cos(a)*.45,.13,sin(a)*.45),Vector3(-cos(a)*.45,.30,-sin(a)*.45),.10,timber,.08,7)
 	fire=CryptArt.pivot(n,Vector3(0,.28,0))
-	Art.ball(fire,Vector3(0,.25,0),Vector3(.56,.68,.51),Art.mat(Color("#f39b43"),.7,1.8),8,10)
-	Art.ball(fire,Vector3(0,.13,.0),Vector3(.30,.47,.30),Art.mat(Color("#ffd28a"),.7,2.),7,10)
+	for j in 3:
+		var q:=QuadMesh.new();q.size=Vector2(.87,.98)
+		var fm:=Art.shader("res://shaders/wild_flame.gdshader");fm.set_shader_parameter("phase",float(j)*2.2)
+		var flame_mesh:=Art.mesh(fire,q,fm,Vector3(0,.42,0),Vector3.ONE,Vector3(0,float(j)*PI/3.,0))
+		flame_mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var glow:=PlaneMesh.new();glow.size=Vector2(3.6,3.6)
+	var halo:=Art.shader("res://shaders/halo.gdshader");halo.set_shader_parameter("glow_color",Color(1.,.48,.16,.18))
+	Art.mesh(self,glow,halo,p+Vector3.UP*.028).cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	fire_light=OmniLight3D.new();fire_light.position=Vector3(0,.94,0);fire_light.omni_range=6.5;fire_light.light_color=Color("#ffaf66");fire_light.light_energy=1.8
 	n.add_child(fire_light)
 	Art.collider(n,Vector3(0,.25,0),Vector3(1.35,.5,1.35))
@@ -319,13 +407,19 @@ func scatter()->void:
 			trunk_colors.append(Color(shade,shade*.91,shade*.83))
 			Art.collider(self,p+Vector3.UP*.48,Vector3(.33,.96,.33))
 			reserve(p,w*.42)
-	for i in 1450:
+	for i in 3300:
 		var p:=Vector3(rng.randf_range(-32,32),.008,rng.randf_range(66,134))
 		if absf(p.x-road_x(p.z))<2.25 or (absf(p.z-99.0)<2.4 and absf(p.x)<23) or (p.z>112 and absf(p.x)<12) or not free_at(p):continue
-		var scale_value:=rng.randf_range(.28,.68)
+		var scale_value:=rng.randf_range(.31,.83)
 		grass_data.append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3.ONE*scale_value),p))
 		var shade:=rng.randf_range(.66,1.04)
-		grass_colors.append(Color(shade,shade,rng.randf_range(.60,.97)))
+		grass_colors.append(Color(shade,shade,rng.randf_range(.64,1.07)))
+	for i in 310:
+		var pp:=Vector3(rng.randf_range(-31,31),0,rng.randf_range(66,134))
+		if not free_at(pp,.15) or absf(pp.x-road_x(pp.z))<1.4:continue
+		var sc:=rng.randf_range(.16,.39)
+		rock_data.append(Transform3D(Basis.from_euler(Vector3(.18,rng.randf()*TAU,.1)).scaled(Vector3(sc,sc*.55,sc*.88)),pp+Vector3.UP*sc*.24))
+		rock_colors.append(Color(.57,.65,.55))
 	# Irregular landmark rocks and deadwood near roads.
 	for p:Vector3 in [Vector3(-7,0,109),Vector3(9,0,104),Vector3(-8,0,87),Vector3(7,0,76),Vector3(-12,0,80)]:
 		if free_at(p,1.):
@@ -370,7 +464,7 @@ func grass_mesh()->ArrayMesh:
 	return Art.mesh_from_triangles(verts)
 
 func build_nature()->void:
-	var leaves:=Art.shader("res://shaders/wild_foliage.gdshader");leaves.set_shader_parameter("tint",Color("#566344"));leaves.set_shader_parameter("sway",.025)
+	var leaves:=Art.shader("res://shaders/wild_foliage.gdshader");leaves.set_shader_parameter("tint",Color("#3b5141"));leaves.set_shader_parameter("sway",.025)
 	Art.multimesh_cells(self,pine_mesh(),leaves,foliage_data,foliage_colors,true)
 	var trunk:=CylinderMesh.new();trunk.height=1.;trunk.bottom_radius=.65;trunk.top_radius=.13;trunk.radial_segments=8;trunk.rings=1
 	# mesh centred around 0, so use transform offsets for tree roots.
@@ -379,10 +473,10 @@ func build_nature()->void:
 		t.basis.y*=.64;trunk_data[i]=t
 	var bark:=Art.mat(Color("#625243"));bark.vertex_color_use_as_albedo=true
 	Art.multimesh_cells(self,trunk,bark,trunk_data,trunk_colors,true)
-	var rock_mat:=Art.mat(Color("#6f7260"));rock_mat.vertex_color_use_as_albedo=true
+	var rock_mat:=Art.mat(Color("#5d665e"));rock_mat.vertex_color_use_as_albedo=true
 	Art.multimesh_cells(self,Art.rock_mesh(rng,5,9),rock_mat,rock_data,rock_colors,true)
 	var grass_mat:=Art.shader("res://shaders/wild_foliage.gdshader")
-	grass_mat.set_shader_parameter("tint",Color("#778355"));grass_mat.set_shader_parameter("sway",.16);grass_mat.set_shader_parameter("grass",1.)
+	grass_mat.set_shader_parameter("tint",Color("#657757"));grass_mat.set_shader_parameter("sway",.16);grass_mat.set_shader_parameter("grass",1.)
 	Art.multimesh_cells(self,grass_mesh(),grass_mat,grass_data,grass_colors,false)
 
 func _process(_dt:float)->void:

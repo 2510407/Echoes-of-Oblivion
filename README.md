@@ -1,5 +1,5 @@
 # Echoes of Oblivion — Cinderwood
-**v0.5.0 | Cinderwood — open-region and combat effects pass**
+**v0.5.1 | Cinderwood — open-region and combat effects pass**
 
 An original dark-fantasy isometric action RPG. The former third-person project is preserved in `archive/third-person-v0.2.1`.
 

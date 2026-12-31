@@ -47,7 +47,7 @@ jobs:
           test -s build/windows/EchoesOfOblivion.pck
       - uses: actions/upload-artifact@v4
         with:
-          name: Echoes-of-Oblivion-Windows-v0.5.0
+          name: Echoes-of-Oblivion-Windows-v0.5.1
           path: build/windows/
           if-no-files-found: error
       - name: Export web tablet preview
@@ -59,7 +59,7 @@ jobs:
           python3 web/patch_export.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Echoes-of-Oblivion-Web-v0.5.0
+          name: Echoes-of-Oblivion-Web-v0.5.1
           path: build/web/
           if-no-files-found: error
       - name: Package GitHub Pages

@@ -1,6 +1,6 @@
 extends Node3D
 
-const VERSION:="0.5.0"
+const VERSION:="0.5.1"
 const STARTER:={"name":"Wanderer's Blade","slot":"weapon","power":0,"armor":0,"vitality":0,"rarity":"common","icon":"sword"}
 const BAG_LIMIT:=20
 var dungeon:AshenDungeon
@@ -223,11 +223,11 @@ func switch_zone(next:String,p:Vector3,announce:=true)->void:
 		key_light.light_color=Color("#b0c8ca");key_light.light_energy=.48
 		player_torch.light_energy=.39;camera.size=11.8
 	else:
-		world_env.background_color=Color("#28332d");world_env.ambient_light_color=Color("#c1ccbb")
-		world_env.ambient_light_energy=.67;world_env.tonemap_exposure=1.02
-		world_env.fog_light_color=Color("#617467");world_env.fog_density=.015
-		key_light.light_color=Color("#e9d7ae");key_light.light_energy=.91
-		player_torch.light_energy=.08;camera.size=13.7
+		world_env.background_color=Color("#172524");world_env.ambient_light_color=Color("#95b1aa")
+		world_env.ambient_light_energy=.52;world_env.tonemap_exposure=.88
+		world_env.fog_light_color=Color("#34524c");world_env.fog_density=.010
+		key_light.light_color=Color("#c9c7ad");key_light.light_energy=.67
+		player_torch.light_energy=.13;camera.size=12.8
 	camera_focus=hero.position+Vector3(0,.4,-.7);snap_camera()
 	current_area=""
 	if announce:
@@ -597,7 +597,7 @@ func on_strike(attacker:CryptFighter,style:String)->void:
 				var amount:=roundf(power*(1.65 if style=="cleave" else 1.0)*rng.randf_range(0.92,1.09))
 				if e.receive_hit(amount,hero.global_position):
 					hit=true
-					impact(e.global_position,dir,Color("#f9d4a2"),style=="cleave")
+					impact(e.global_position,dir,Color("#f2aa63"),style=="cleave")
 		if hit:
 			screen_shake=0.57 if style=="cleave" else 0.23
 			hero.hitstop=.042 if style=="cleave" else .024
@@ -732,7 +732,7 @@ func update_weapon_trail(dt:float)->void:
 	mat.set_shader_parameter("tint",Color("#ff9d46") if hero.attack_style=="cleave" else Color("#f6ddad"))
 	weapon_trail.show()
 
-func slash_effect(p:Vector3,dir:Vector3,r:float,wide:bool,c:Color=Color("#f4bb76"))->void:
+func slash_effect(p:Vector3,dir:Vector3,r:float,wide:bool,c:Color=Color("#e8a054"))->void:
 	# A fast cutting crest with several curved, trailing filaments.
 	# No single uniformly transparent crescent: each layer has its own radius,
 	# timing, tapered profile and core, and the held sword has a true pose trail.
@@ -791,7 +791,7 @@ func burst(p:Vector3,dir:Vector3,c:Color,count:int,big:=false)->void:
 		var sc:=rng.randf_range(.55,1.4)
 		positions.append(origin);velocities.append(vel);scales.append(sc)
 		var basis:=Basis(Quaternion(Vector3.UP,vel.normalized())).scaled(Vector3(sc,sc*1.44,sc))
-		transforms.append(Transform3D(basis,origin));colors.append(c.lerp(Color("#fff1c2"),rng.randf_range(.22,.85)))
+		transforms.append(Transform3D(basis,origin));colors.append(c.lerp(Color("#fff1c2"),rng.randf_range(.07,.65)))
 	var node:=Art.multimesh(self,mesh,material,transforms,colors,false)
 	var life:=.47 if big else .32
 	effects.append({"node":node,"life":life,"max":life,"kind":"sparks","base":Vector3.ONE,"positions":positions,"velocities":velocities,"scales":scales,"colors":colors})
@@ -1078,7 +1078,7 @@ func capture_test()->void:
 	enemies[13].position=Vector3(-17.3,0,99.8)
 	hero.facing=flat_dir(hero.position,enemies[13].position)
 	slash_effect(hero.position,hero.facing,3.2,true)
-	impact(enemies[13].position,hero.facing,Color("#f9d4a2"),true)
+	impact(enemies[13].position,hero.facing,Color("#f2aa63"),true)
 	update_effects(.08)
 	await capture(folder,"07-wild-combat.png")
 	hud.map_open=true
@@ -1092,7 +1092,7 @@ func capture_test()->void:
 	enemies[0].position=Vector3(-1.1,0,7.7);enemies[1].position=Vector3(2.0,0,7.5)
 	hero.facing=flat_dir(hero.position,enemies[0].position)
 	slash_effect(hero.position,hero.facing,2.3,false)
-	impact(enemies[0].position,hero.facing,Color("#f9d4a2"),false)
+	impact(enemies[0].position,hero.facing,Color("#f2aa63"),false)
 	update_effects(.05)
 	await capture(folder,"02-combat.png")
 	hud.touch_mode=true
