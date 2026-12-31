@@ -1,10 +1,13 @@
-name: Prologue builds
+name: ARPG builds and web deployment
 on:
   push:
     branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: echoes-build-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test-and-export:
     runs-on: ubuntu-latest
@@ -28,44 +31,42 @@ jobs:
           mv /tmp/godot-templates/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Import and functional smoke test
-        id: smoke
-        shell: bash
-        run: |
-          set -o pipefail
-          godot --headless --editor --path . --import --quit 2>&1 | tee import.log
-          ! grep -E 'SCRIPT ERROR:|Parse Error:' import.log
-          godot --headless --path . -- --smoke-test 2>&1 | tee smoke.log
-          grep -q 'SMOKE PASS' smoke.log
-          ! grep -E 'SCRIPT ERROR:|Parse Error:|^ERROR:' smoke.log
-      - name: Export Windows
         shell: bash
         run: |
           set -euxo pipefail
+          godot --headless --editor --path . --import --quit 2>&1 | tee import.log
+          ! grep -E 'SCRIPT ERROR:|Parse Error:' import.log
+          timeout 90 godot --headless --path . -- --smoke-test 2>&1 | tee smoke.log
+          grep -q 'SMOKE PASS' smoke.log
+          ! grep -E 'SCRIPT ERROR:|Parse Error:|^ERROR:' smoke.log
+      - name: Export Windows
+        run: |
           mkdir -p build/windows
-          godot --headless --path . --export-release "Windows Desktop" build/windows/EchoesOfOblivion.exe
+          godot --headless --path . --export-release 'Windows Desktop' build/windows/EchoesOfOblivion.exe
           test -s build/windows/EchoesOfOblivion.exe
           test -s build/windows/EchoesOfOblivion.pck
       - uses: actions/upload-artifact@v4
         with:
-          name: Echoes-of-Oblivion-Windows-v0.2.1
+          name: Echoes-of-Oblivion-Windows-v0.3.0
           path: build/windows/
           if-no-files-found: error
-      - name: Export web preview
-        shell: bash
+      - name: Export web tablet preview
         run: |
-          set -euxo pipefail
           mkdir -p build/web
-          godot --headless --path . --export-release "Web Preview" build/web/index.html
-          test -s build/web/index.html
+          godot --headless --path . --export-release 'Web Preview' build/web/index.html
           test -s build/web/index.wasm
           test -s build/web/index.pck
+          python3 web/patch_export.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Echoes-of-Oblivion-Web-v0.2.1
+          name: Echoes-of-Oblivion-Web-v0.3.0
           path: build/web/
           if-no-files-found: error
+      - name: Package GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
       - name: Capture in-engine visual checks
-        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
         shell: bash
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
@@ -73,10 +74,10 @@ jobs:
           set -euxo pipefail
           sudo apt-get update
           sudo apt-get install -y xvfb libgl1-mesa-dri
-          mkdir -p "$GITHUB_WORKSPACE/captures"
-          timeout 360 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --audio-driver Dummy --rendering-method gl_compatibility --resolution 1280x720 -- --visual-test "--screenshot-dir=$GITHUB_WORKSPACE/captures" 2>&1 | tee visual.log
-          for capture in 01-title 02-valley 03-village 04-gate 05-ground-contact; do test -s "captures/$capture.png"; done
-          grep -q "VISUAL CAPTURE COMPLETE" visual.log
+          mkdir -p captures
+          timeout 300 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --audio-driver Dummy --rendering-method gl_compatibility --resolution 1280x720 -- --visual-test "--screenshot-dir=$GITHUB_WORKSPACE/captures" 2>&1 | tee visual.log
+          for file in 01-title 02-combat 03-tablet 04-keeper; do test -s "captures/$file.png"; done
+          grep -q 'VISUAL CAPTURE COMPLETE' visual.log
           ! grep -E 'SHADER ERROR:|SCRIPT ERROR:|Parse Error:' visual.log
       - uses: actions/upload-artifact@v4
         if: always()
@@ -88,3 +89,19 @@ jobs:
             smoke.log
             visual.log
           if-no-files-found: warn
+  deploy-pages:
+    needs: test-and-export
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Publish web build
+        id: deployment
+        uses: actions/deploy-pages@v4

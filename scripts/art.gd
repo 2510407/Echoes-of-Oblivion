@@ -167,7 +167,7 @@ static func batch_static(root: Node3D, nature_only:=false) -> void:
 		for child in node.get_children(): pending.append(child)
 		if not node is MeshInstance3D: continue
 		var inst:=node as MeshInstance3D
-		if not inst.mesh or not inst.material_override is StandardMaterial3D: continue
+		if not inst.mesh or not inst.material_override: continue
 		if nature_only and inst.mesh is ArrayMesh: continue
 		if inst.get_child_count()>0: continue
 		# 20m cells preserve frustum culling. Same material shares a draw call.
@@ -196,20 +196,3 @@ static func batch_static(root: Node3D, nature_only:=false) -> void:
 		for inst: MeshInstance3D in group:
 			inst.queue_free()
 
-static func stylize_character(root: Node3D) -> void:
-	var adapted: Dictionary={}
-	var nodes: Array[Node]=[root]
-	while not nodes.is_empty():
-		var n: Node=nodes.pop_back()
-		for child in n.get_children(): nodes.append(child)
-		if not n is MeshInstance3D: continue
-		var inst:=n as MeshInstance3D
-		if not inst.material_override is StandardMaterial3D: continue
-		var original:=inst.material_override as StandardMaterial3D
-		var id:=original.get_instance_id()
-		if not adapted.has(id):
-			var material:=shader("res://shaders/toon.gdshader")
-			material.set_shader_parameter("pigment",original.albedo_color)
-			material.set_shader_parameter("luminosity",original.emission_energy_multiplier*0.6 if original.emission_enabled else 0.0)
-			adapted[id]=material
-		inst.material_override=adapted[id]

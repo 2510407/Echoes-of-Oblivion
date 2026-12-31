@@ -1,12 +1,12 @@
-; Engine configuration file.
+; Echoes of Oblivion — original dark fantasy ARPG
 config_version=5
 
 [application]
 config/name="Echoes of Oblivion"
-config/version="0.2.1"
-run/main_scene="res://scenes/prologue.tscn"
+config/version="0.3.0"
+run/main_scene="res://scenes/crypt.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")
-config/description="A story-driven journey through a valley losing its memories."
+config/description="An original dark fantasy action RPG."
 
 [display]
 window/size/viewport_width=1280
@@ -14,13 +14,17 @@ window/size/viewport_height=720
 window/size/window_width_override=1280
 window/size/window_height_override=720
 window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
+window/handheld/orientation=0
 window/vsync/vsync_mode=1
+
+[input_devices]
+pointing/emulate_mouse_from_touch=false
 
 [rendering]
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
-textures/default_filters/use_nearest_mipmap_filter=false
 textures/vram_compression/import_etc2_astc=true
-anti_aliasing/quality/msaa_3d=2
-lights_and_shadows/directional_shadow/size=4096
-environment/defaults/default_clear_color=Color(0.42, 0.65, 0.72, 1)
+anti_aliasing/quality/msaa_3d=1
+lights_and_shadows/directional_shadow/size=2048
+environment/defaults/default_clear_color=Color(0.022, 0.041, 0.045, 1)
