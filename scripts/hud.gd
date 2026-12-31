@@ -43,6 +43,16 @@ var attack_power:=18
 var armor:=0
 var attack_touch_id:=-1
 var attack_held:=false
+var area_name:="EMBERHOLLOW"
+var world_zone:="wilds"
+var player_map:=Vector2.ZERO
+var player_heading:=Vector2.UP
+var nearby_action:=""
+var map_open:=false
+var crypt_complete:=false
+var field_kills:=0
+var field_total:=12
+var map_enemies:Array[Vector2]=[]
 
 const INK:=Color("#e5dfd0")
 const GOLD:=Color("#d4ba89")
@@ -149,37 +159,39 @@ func _draw()->void:
 		text_at("E C H O E S   O F",Vector2(x,wh.y*0.28),30,GOLD,true,serif)
 		text_at("O B L I V I O N",Vector2(x,wh.y*0.28+76),65,INK,true,serif)
 		rule(Vector2(x-165,wh.y*0.28+100),Vector2(x+165,wh.y*0.28+100),Color("#9b885e"))
-		text_at("THE ASHEN CRYPT",Vector2(x,wh.y*0.28+130),17,GOLD,true)
+		text_at("CINDERWOOD",Vector2(x,wh.y*0.28+130),17,GOLD,true)
 		text_at("The world has forgotten your name.",Vector2(x,wh.y*0.28+165),16,MUTE,true)
-		button("start",Rect2(x-165,wh.y*0.68,330,55),"DESCEND",true)
-		text_at("ARPG PROTOTYPE   /   v0.4.0",Vector2(x,wh.y-30),12,MUTE,true)
+		button("start",Rect2(x-165,wh.y*0.68,330,55),"BEGIN JOURNEY",true)
+		text_at("ARPG PROTOTYPE   /   v0.5.0",Vector2(x,wh.y-30),12,MUTE,true)
 		return
 	if mode=="dead" or mode=="victory":
 		draw_rect(Rect2(Vector2.ZERO,wh),Color(0.005,0.015,0.019,0.75))
 		var x:=wh.x*0.5
 		text_at("THE CRYPT REMEMBERS" if mode=="victory" else "YOU WERE FORGOTTEN",Vector2(x,wh.y*0.39),43,GOLD,true,serif)
 		text_at("Enemies defeated: %d    |    Level %d"%[kills,level],Vector2(x,wh.y*0.48),18,INK,true)
-		button("restart",Rect2(x-145,wh.y*0.61,290,49),"RESTART DESCENT",true)
+		button("restart",Rect2(x-145,wh.y*0.61,290,49),"RETURN TO EMBERHOLLOW",true)
 		return
 	# Compact top vignette: no large rectangular obstruction.
 	for i in 10:
 		draw_rect(Rect2(0,i*9,wh.x,9),Color(0.01,0.018,0.022,0.035*(10-i)))
-	text_at("A S H E N   C R Y P T",Vector2(26,31),15,GOLD)
+	text_at(area_name,Vector2(26,31),16,GOLD)
+	draw_zone_map(Rect2(25,70,145,148))
 	text_at("LEVEL %d   /   %d ASH"%[level,coins],Vector2(26,53),12,MUTE)
 	var rx:=wh.x-27
 	var ow:=font.get_string_size(objective,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x
 	text_at(objective,Vector2(rx-ow,31),17,GOLD)
 	var sw:=font.get_string_size(subtitle,HORIZONTAL_ALIGNMENT_LEFT,-1,13).x
 	text_at(subtitle,Vector2(rx-sw,52),13,INK)
-	for i in 3:
-		var p:=Vector2(rx-51+i*25,71)
-		draw_circle(p,5.2,GOLD if i<=room_index else Color("#586563"))
-		if i<2:rule(p+Vector2(6,0),p+Vector2(19,0),Color("#767765"))
+	if world_zone=="crypt":
+		for i in 3:
+			var p:=Vector2(rx-51+i*25,71)
+			draw_circle(p,5.2,GOLD if i<=room_index else Color("#586563"))
+			if i<2:rule(p+Vector2(6,0),p+Vector2(19,0),Color("#767765"))
 	if boss_max>0:
 		var r:=Rect2(wh.x*0.5-200,83,400,12)
 		bar(r,boss_hp,boss_max,RED,boss_name)
 	if toast_timer>0:
-		var w:=minf(500,font.get_string_size(toast_text,HORIZONTAL_ALIGNMENT_LEFT,-1,16).x+38)
+		var w:=minf(790,font.get_string_size(toast_text,HORIZONTAL_ALIGNMENT_LEFT,-1,16).x+38)
 		panel(Rect2(wh.x/2-w/2,117,w,36),Color(0.025,0.055,0.058,0.78),Color(0.58,0.55,0.41,0.5))
 		text_at(toast_text,Vector2(wh.x/2,140),15,TEAL,true)
 	var base:=wh.y-27
@@ -215,8 +227,123 @@ func _draw()->void:
 		skill("potion",Rect2(x+204,wh.y-83,60,61),str(potions),0,Color("#db8680"),"R")
 		skill("inventory",Rect2(wh.x-75,wh.y-75,50,50),"BAG",0,GOLD,"I")
 		text_at("WASD / Click to move",Vector2(wh.x-222,wh.y-91),12,MUTE)
-	text_at("v0.4.0",Vector2(wh.x-67,wh.y-10),10,MUTE)
+	if nearby_action!="":
+		var action_rect:=Rect2(wh.x*.5-127,wh.y-171,254,47)
+		button("interact",action_rect,nearby_action if touch_mode else "[E] "+nearby_action,true)
+	text_at("v0.5.0",Vector2(wh.x-67,wh.y-10),10,MUTE)
 	if inventory_open:draw_inventory(wh)
+	elif map_open:draw_map_screen(wh)
+
+func map_loc(p:Vector2,r:Rect2,bounds:Rect2)->Vector2:
+	return r.position+(p-bounds.position)/bounds.size*r.size
+
+func map_box(p:Vector2,r:Rect2,bounds:Rect2,dim:Vector2,c:Color)->void:
+	var pos:=map_loc(p,r,bounds)
+	var sz:=dim/bounds.size*r.size
+	draw_rect(Rect2(pos-sz*.5,sz),c)
+
+func map_marker(p:Vector2,r:Rect2,bounds:Rect2,col:Color,s:float,kind:String)->void:
+	var center:=map_loc(p,r,bounds)
+	if kind=="gate":
+		var points:=PackedVector2Array([center+Vector2(0,-s),center+Vector2(s,0),center+Vector2(0,s),center+Vector2(-s,0)])
+		draw_colored_polygon(points,col)
+		draw_polyline(PackedVector2Array([points[0],points[1],points[2],points[3],points[0]]),Color("#100f11"),1.5,true)
+	elif kind=="town":
+		draw_rect(Rect2(center-Vector2(s,s),Vector2(s,s)*2),col)
+		draw_line(center+Vector2(-s*.8,-s*.1),center+Vector2(0,-s*.9),Color("#29251d"),1.5,true)
+		draw_line(center+Vector2(0,-s*.9),center+Vector2(s*.8,-s*.1),Color("#29251d"),1.5,true)
+	else:draw_circle(center,s,col)
+
+func draw_zone_map(r:Rect2,big:=false)->void:
+	var out:=world_zone=="wilds"
+	var bounds:=AshenWilds.BOUNDS if out else Rect2(-11,-38,23,57)
+	frame_rect(r,Color("#141a16"),Color("#83734f"))
+	var content:=r.grow(-7)
+	draw_rect(content,Color("#202720") if out else Color("#111719"))
+	# Textured cartographic fields and actual map footprint.
+	if out:
+		for gx in 9:
+			for gz in 10:
+				var p:=Vector2(bounds.position.x+(gx+.5)*bounds.size.x/9,bounds.position.y+(gz+.5)*bounds.size.y/10)
+				var color_value:=.13+.035*sin(gx*4.9+gz*2.3)
+				map_box(p,content,bounds,Vector2(bounds.size.x/9-.1,bounds.size.y/10-.1),Color(color_value,color_value+.04,color_value*.82))
+		var road:=PackedVector2Array()
+		for i in 37:
+			var z:=69.0+float(i)*1.72
+			road.append(map_loc(Vector2(AshenWilds.road_x(z),z),content,bounds))
+		draw_polyline(road,Color("#6d6148"),4.5 if big else 2.4,true)
+		var branch:=PackedVector2Array()
+		for i in 21:
+			var x:=-20.+2.*i
+			branch.append(map_loc(Vector2(x,99+sin(x*.15)*2.5),content,bounds))
+		draw_polyline(branch,Color("#625940"),3.5 if big else 2.,true)
+		for p:Vector2 in [Vector2(-8.3,127.1),Vector2(7.4,128),Vector2(-9.2,115.3),Vector2(10.8,116.3)]:
+			map_box(p,content,bounds,Vector2(5.3,4.1),Color("#736653"))
+		for p:Vector3 in AshenWilds.CAMPS:
+			map_box(Vector2(p.x,p.z),content,bounds,Vector2(7,5),Color("#4d5144"))
+			map_marker(Vector2(p.x,p.z),content,bounds,Color("#b09b73"),4.5 if big else 2.5,"camp")
+		map_marker(Vector2(AshenWilds.KEEPER.x,AshenWilds.KEEPER.z),content,bounds,TEAL,6 if big else 4,"town")
+		map_marker(Vector2(AshenWilds.ENTRY.x,AshenWilds.ENTRY.z),content,bounds,TEAL if crypt_complete else GOLD,8 if big else 5,"gate")
+		if big:
+			for info:Array in [
+				[Vector2(2,127),"EMBERHOLLOW"],[Vector2(-18,93),"BROKEN WATCH"],[Vector2(18,90),"OATH SHRINE"],
+				[Vector2(9,81),"MOURNING GROVE"],[Vector2(-2.1,68.5),"ASHEN CRYPT"]]:
+				var pp:=map_loc(info[0],content,bounds)
+				text_at(info[1],pp,12,GOLD,true)
+	else:
+		for room in AshenDungeon.ROOMS+AshenDungeon.HALLS:
+			var position_value:=Vector2(room.position.x,room.position.y)*AshenDungeon.TILE
+			var extent:=Vector2(room.size)*AshenDungeon.TILE
+			var center:=position_value+extent*.5-Vector2.ONE*AshenDungeon.TILE*.5
+			map_box(center,content,bounds,extent,Color("#52544a"))
+		map_marker(Vector2(0,13.1),content,bounds,TEAL,6 if big else 4,"gate")
+		if crypt_complete:map_marker(Vector2(2.85,-31.6),content,bounds,TEAL,6 if big else 4,"gate")
+		if big:
+			for info:Array in [[Vector2(0,8),"FIRST SEAL"],[Vector2(0,-7),"HOLLOW NAVE"],[Vector2(0,-29),"RELIQUARY"]]:
+				text_at(info[1],map_loc(info[0],content,bounds),13,GOLD,true)
+	for p in map_enemies:map_marker(p,content,bounds,Color("#b76c52"),3.5 if big else 2.3,"enemy")
+	var loc:=map_loc(player_map,content,bounds)
+	var dir:=player_heading.normalized()
+	if dir.length_squared()<.01:dir=Vector2.UP
+	var side:=Vector2(-dir.y,dir.x)
+	var rsize:=8.0 if big else 5.6
+	var points:=PackedVector2Array([loc+dir*rsize,loc-dir*rsize*.65+side*rsize*.56,loc-dir*rsize*.28,loc-dir*rsize*.65-side*rsize*.56])
+	draw_circle(loc,rsize+2,Color("#161916"))
+	draw_colored_polygon(points,Color("#ebdfbb"))
+	draw_rect(content,Color("#887b56"),false,1)
+	text_at("N",content.position+Vector2(content.size.x-12,15),12,GOLD)
+	if not big:
+		active_buttons["map"]=r
+		text_at("MAP" if touch_mode else "MAP [M]",Vector2(r.get_center().x,r.end.y+15),11,MUTE,true)
+
+func draw_map_screen(wh:Vector2)->void:
+	active_buttons.clear()
+	draw_rect(Rect2(Vector2.ZERO,wh),Color(.005,.008,.008,.85))
+	var r:=Rect2(wh.x*.5-430,44,860,wh.y-88)
+	frame_rect(r,Color("#1c1d19"),Color("#a18356"))
+	text_at("CINDERWOOD" if world_zone=="wilds" else "ASHEN CRYPT",r.position+Vector2(25,42),26,GOLD,false,serif)
+	button("close_map",Rect2(r.end.x-53,r.position.y+12,39,39),"×")
+	draw_zone_map(Rect2(r.position.x+25,r.position.y+66,515,r.size.y-90),true)
+	var x:=r.position.x+563
+	var y:=r.position.y+96
+	text_at("REGION",Vector2(x,y),14,GOLD)
+	text_at(area_name,Vector2(x,y+27),17,INK)
+	rule(Vector2(x,y+46),Vector2(r.end.x-25,y+46),Color("#655a41"))
+	text_at("LEGEND",Vector2(x,y+78),14,GOLD)
+	draw_circle(Vector2(x+7,y+108),5,Color("#ebdfbb"))
+	text_at("You",Vector2(x+23,y+113),14,INK)
+	draw_rect(Rect2(x+2,y+130,10,10),TEAL)
+	text_at("Safe haven / return",Vector2(x+23,y+140),14,INK)
+	polygon_shape([Vector2(x+7,y+153),Vector2(x+13,y+159),Vector2(x+7,y+165),Vector2(x+1,y+159)],GOLD)
+	text_at("Crypt entrance",Vector2(x+23,y+164),14,INK)
+	draw_circle(Vector2(x+7,y+188),4,Color("#b76c52"))
+	text_at("Nearby enemies",Vector2(x+23,y+193),14,INK)
+	rule(Vector2(x,y+215),Vector2(r.end.x-25,y+215),Color("#655a41"))
+	if world_zone=="wilds":
+		text_at("FIELD ENCOUNTERS",Vector2(x,y+249),14,GOLD)
+		text_at("%d / %d defeated"%[field_kills,field_total],Vector2(x,y+274),18,INK)
+		bar(Rect2(x,y+288,r.end.x-x-28,11),float(field_kills),float(maxi(field_total,1)),GOLD,"")
+		text_at("The crypt is open." if not crypt_complete else "The crypt has fallen.",Vector2(x,y+325),15,TEAL)
 
 func rarity_color(item:Dictionary)->Color:
 	match str(item.get("rarity","common")):
@@ -381,6 +508,7 @@ func button_at(p:Vector2)->String:
 	var keys:=active_buttons.keys()
 	keys.reverse()
 	for key:String in keys:
+		if map_open and key!="close_map":continue
 		if inventory_open and not (key.begins_with("item_") or key.begins_with("slot_") or key in ["equip_selected","unequip_selected","close_inventory"]):continue
 		if (active_buttons[key] as Rect2).has_point(p):return key
 	return ""
@@ -396,7 +524,7 @@ func _input(event:InputEvent)->void:
 				command.emit(action)
 				get_viewport().set_input_as_handled()
 				return
-			if mode=="play" and not inventory_open and touch.position.x<size.x*0.46 and touch.position.y>size.y*0.45 and joy_id<0:
+			if mode=="play" and not inventory_open and not map_open and touch.position.x<size.x*0.46 and touch.position.y>size.y*0.45 and joy_id<0:
 				joy_id=touch.index;joy_origin=touch.position;joy_pos=touch.position;joystick=Vector2.ZERO
 				get_viewport().set_input_as_handled()
 		elif touch.index==attack_touch_id:

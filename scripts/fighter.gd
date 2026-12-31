@@ -50,6 +50,8 @@ var summon_timer:=0.0
 var hitstop:=0.0
 var attack_direction:=Vector3.FORWARD
 var defense:=0.0
+var knock_time:=0.0
+var knock_dir:=Vector3.ZERO
 
 func _ready()->void:
 	name=kind.capitalize()
@@ -77,12 +79,13 @@ func _ready()->void:
 	ai_delay=randf()*0.32
 
 func build_model()->void:
-	var is_hero:=kind=="hero"
+	var npc:=kind=="npc"
+	var is_hero:=kind=="hero" or npc
 	var boss:=kind=="boss"
 	var guard:=kind=="guard"
 	var archer:=kind=="archer"
 	var armored:=is_hero or boss or guard
-	var cloth_color:=Color("#32636a") if is_hero else (Color("#693a30") if boss else Color("#514740") if guard else Color("#4b5553"))
+	var cloth_color:=Color("#765344") if npc else Color("#32636a") if is_hero else (Color("#693a30") if boss else Color("#514740") if guard else Color("#4b5553"))
 	var cloth_mat:=Art.shader("res://shaders/cloth.gdshader");cloth_mat.set_shader_parameter("tint",cloth_color)
 	var cloth_dark:=Art.mat(Color("#223437") if is_hero else Color("#272826"))
 	var leather:=CharacterArt.forged(Color("#594438") if is_hero else Color("#423429"),0.0)
@@ -141,7 +144,7 @@ func build_model()->void:
 	if is_hero:
 		# Fitted hood with an angular silhouette and open face under brim.
 		CharacterArt.formed(head,Vector3(0,.15,.035),[Vector4(-.16,.09,.075,.00),Vector4(-.105,.16,.14,.00),Vector4(.025,.178,.17,.01),Vector4(.14,.147,.145,.028),Vector4(.215,.056,.077,.058),Vector4(.23,.001,.001,.09)],cloth_mat,18)
-		Art.ball(head,Vector3(0,.125,-.106),Vector3(.245,.30,.19),abyss,9,15)
+		Art.ball(head,Vector3(0,.125,-.075),Vector3(.245,.30,.12),abyss,9,15)
 		CharacterArt.formed(head,Vector3(0,.12,-.11),[Vector4(-.12,.014,.025,-.012),Vector4(-.065,.078,.056,-.025),Vector4(.005,.097,.067,-.011),Vector4(.08,.083,.072,.009),Vector4(.125,.045,.04,.022)],skin,12)
 		Art.ball(head,Vector3(0,.24,-.175),Vector3(.31,.13,.14),cloth_dark,7,14)
 		for side:float in [-1,1]:
@@ -222,7 +225,10 @@ func build_model()->void:
 		if side>0:
 			blade=CryptArt.pivot(elbow,Vector3(0,-.25,-.035))
 			blade.rotation.x=-PI/2.0
-			if archer:
+			if npc:
+				Art.beam(blade,Vector3(0,-.65,0),Vector3(0,.75,0),.047,leather,.039,8)
+				Art.ball(blade,Vector3(0,.78,0),Vector3(.12,.14,.12),brass,5,8)
+			elif archer:
 				# Rune staff: held by its centre and cast from the glowing head.
 				Art.beam(blade,Vector3(0,-.45,0),Vector3(0,.66,0),.041,leather,.045,8)
 				for k in 4:Art.cone(blade,Vector3(0,.40+k*.05,0),.026,.053,.053,brass,8)
@@ -278,6 +284,9 @@ func receive_hit(amount:float,source:Vector3)->bool:
 	amount=amount*(100.0/(100.0+defense*5.0))
 	hp=maxf(0,hp-amount)
 	hurt_time=0.19
+	if kind not in ["hero","boss","npc"]:
+		knock_dir=(global_position-source);knock_dir.y=0.;knock_dir=knock_dir.normalized()
+		knock_time=.13
 	if kind=="hero":invulnerable=0.25
 	hurt.emit(self,amount)
 	if hp<=0:
@@ -320,6 +329,9 @@ func step(dt:float)->void:
 		move_dir=facing*2.55
 	elif attack_time<=0 and move_dir.length_squared()>0.012:
 		facing=move_dir.normalized()
+	if knock_time>0.0:
+		knock_time=maxf(0.,knock_time-dt)
+		move_dir=move_dir*.45+knock_dir*knock_time*3.0
 	velocity.x=move_toward(velocity.x,move_dir.x*speed,dt*44)
 	velocity.z=move_toward(velocity.z,move_dir.z*speed,dt*44)
 	velocity.y=-0.6
@@ -377,4 +389,5 @@ func animate(dt:float,s:float)->void:
 		cloak.rotation.x=lerpf(cloak.rotation.x,-0.08-0.62*amp,dt*9)
 		cloak.rotation.z=wave*0.07*amp
 	if hurt_time>0:
-		chest.rotation.z+=sin(hurt_time*20.0)*0.10
+		chest.rotation.z+=sin(hurt_time*20.0)*0.18
+		chest.rotation.x+=sin(hurt_time/.19*PI)*.21

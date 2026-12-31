@@ -1,9 +1,26 @@
 extends Node3D
 
-const VERSION:="0.4.0"
+const VERSION:="0.5.0"
 const STARTER:={"name":"Wanderer's Blade","slot":"weapon","power":0,"armor":0,"vitality":0,"rarity":"common","icon":"sword"}
 const BAG_LIMIT:=20
 var dungeon:AshenDungeon
+var wilds:AshenWilds
+var zone:="wilds"
+var world_env:Environment
+var key_light:DirectionalLight3D
+var caretaker:CryptFighter
+var field_total:=0
+var field_kills:=0
+var crypt_complete:=false
+var reward_claimed:=false
+var spoke_to_keeper:=false
+var current_area:=""
+var crypt_return:Node3D
+var boss_return:Node3D
+var interaction_cd:=0.0
+const CRYPT_EXIT:=Vector3(0,0,13.1)
+const BOSS_EXIT:=Vector3(2.85,0,-31.6)
+
 var hero:CryptFighter
 var enemies:Array[CryptFighter]=[]
 var hud:CryptHUD
@@ -31,6 +48,8 @@ var equipment:Dictionary={"weapon":STARTER.duplicate()}
 var portrait_view:SubViewport
 var portrait_model:Node3D
 var attack_buffer:=0.0
+var weapon_trail:MeshInstance3D
+var trail_history:Array[Dictionary]=[]
 var move_point:=Vector3.ZERO
 var click_moving:=false
 var click_target:CryptFighter
@@ -57,10 +76,12 @@ func _ready()->void:
 	setup_lighting()
 	dungeon=AshenDungeon.new()
 	add_child(dungeon)
+	wilds=AshenWilds.new()
+	add_child(wilds)
 	camera=Camera3D.new()
 	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
 	camera.size=11.8
-	camera.near=0.1;camera.far=70
+	camera.near=0.1;camera.far=85
 	add_child(camera);camera.current=true
 	sfx=GameSFX.new();add_child(sfx)
 	ui_layer=CanvasLayer.new();add_child(ui_layer)
@@ -93,6 +114,7 @@ func setup_lighting()->void:
 	e.fog_density=0.012
 	e.fog_sky_affect=0.0
 	env_node.environment=e;add_child(env_node)
+	world_env=e
 	var sun:=DirectionalLight3D.new()
 	sun.rotation_degrees=Vector3(-56,-32,0)
 	sun.light_color=Color("#b0c8ca")
@@ -101,11 +123,12 @@ func setup_lighting()->void:
 	sun.shadow_bias=0.10;sun.shadow_normal_bias=0.62
 	sun.directional_shadow_max_distance=38
 	add_child(sun)
+	key_light=sun
 	# No expensive point light shadows in the tablet build; directional
 	# shadows and ambient-contact patches convey grounded forms.
 
 func spawn_game()->void:
-	hero=spawn_fighter("hero",AshenDungeon.SPAWN,0)
+	hero=spawn_fighter("hero",AshenWilds.SPAWN,-1)
 	hero.facing=Vector3.FORWARD
 	for data:Array in [
 		["ashbound",Vector3(-2,0,6.4),0],["ashbound",Vector3(2.5,0,7.7),0],["guard",Vector3(-3.7,0,5.1),0],
@@ -115,10 +138,29 @@ func spawn_game()->void:
 		var mob:=spawn_fighter(data[0],data[1],int(data[2]))
 		enemies.append(mob)
 		room_counts[mob.room]+=1
+	# Field encounters are independent of the dungeon seals. The village is safe.
+	for data:Array in [
+		["ashbound",Vector3(-3,0,105.5)],["ashbound",Vector3(2.9,0,103.8)],
+		["guard",Vector3(-17,0,100.2)],["ashbound",Vector3(-19.8,0,98)],["archer",Vector3(-16.4,0,96.1)],
+		["guard",Vector3(18.3,0,97.8)],["ashbound",Vector3(16.5,0,95.3)],["archer",Vector3(20.1,0,94.1)],
+		["ashbound",Vector3(2,0,84.3)],["ashbound",Vector3(5.1,0,86.5)],["guard",Vector3(7.9,0,81.0)],
+		["ashbound",Vector3(-4.0,0,78.6)]]:
+		var mob:=spawn_fighter(data[0],data[1],-1)
+		mob.max_hp*=.84;mob.hp=mob.max_hp;mob.damage*=.82
+		enemies.append(mob);field_total+=1
+	caretaker=CryptFighter.new();caretaker.kind="npc";caretaker.room=-1
+	caretaker.position=AshenWilds.KEEPER;add_child(caretaker)
+	caretaker.enabled=false;caretaker.facing=Vector3(0,0,1);caretaker.model.rotation.y=PI
+	var nameplate:=Label3D.new();nameplate.text="MARA";nameplate.position=Vector3(0,2.1,0)
+	nameplate.font_size=45;nameplate.pixel_size=.0046;nameplate.billboard=BaseMaterial3D.BILLBOARD_ENABLED
+	nameplate.modulate=Color("#e3c78d");nameplate.outline_size=8;caretaker.add_child(nameplate)
+	crypt_return=exit_marker(CRYPT_EXIT,"RETURN TO CINDERWOOD")
+	boss_return=exit_marker(BOSS_EXIT,"RETURN TO CINDERWOOD")
 	target_ring=make_ring(self,0.55,Color("#b7764f"),0.85)
 	target_ring.hide()
 	destination_ring=make_ring(self,0.36,Color("#73b7ae"),0.66)
 	destination_ring.hide()
+	switch_zone("wilds",AshenWilds.SPAWN,false)
 	update_hud()
 
 func spawn_fighter(kind:String,pos:Vector3,index:int)->CryptFighter:
@@ -130,9 +172,114 @@ func spawn_fighter(kind:String,pos:Vector3,index:int)->CryptFighter:
 	f.goal=pos
 	return f
 
+func exit_marker(p:Vector3,txt:String)->Node3D:
+	var n:=CryptArt.pivot(self,p)
+	var ring:=make_ring(n,.78,Color("#88d5c6"),.9);ring.position.y=.035
+	var orb:=Art.ball(n,Vector3(0,.48,0),Vector3(.28,.52,.28),Art.mat(Color("#95d9cb"),.35,1.2),4,8)
+	orb.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var label_node:=Label3D.new();label_node.text=txt;label_node.position=Vector3(0,1.63,0)
+	label_node.font_size=45;label_node.pixel_size=.0045;label_node.billboard=BaseMaterial3D.BILLBOARD_ENABLED
+	label_node.modulate=Color("#a6e6d6");label_node.outline_size=7;n.add_child(label_node)
+	return n
+
+func enemy_active(m:CryptFighter)->bool:
+	return (m.room==-1 if zone=="wilds" else m.room==current_room)
+
+func ground_at(p:Vector3)->Vector3:
+	return wilds.nearest_ground(p) if zone=="wilds" else dungeon.nearest_ground(p)
+
+func has_ground(p:Vector3)->bool:
+	return wilds.has_ground(p) if zone=="wilds" else dungeon.has_ground(p)
+
+func switch_zone(next:String,p:Vector3,announce:=true)->void:
+	zone=next
+	var outdoors:=zone=="wilds"
+	wilds.visible=outdoors;wilds.set_process(outdoors)
+	dungeon.visible=not outdoors;dungeon.set_process(not outdoors)
+	caretaker.visible=outdoors
+	crypt_return.visible=not outdoors
+	boss_return.visible=not outdoors and crypt_complete
+	for m in enemies:m.visible=(m.room==-1)==outdoors
+	for d in drops:(d.node as Node3D).visible=(d.node.position.z>60)==outdoors
+	for q in projectiles:
+		if is_instance_valid(q.node):q.node.queue_free()
+	projectiles.clear()
+	for e in effects:
+		if is_instance_valid(e.node):e.node.queue_free()
+	effects.clear()
+	clear_weapon_trail()
+	click_moving=false;click_target=null;attack_buffer=0.
+	hero.position=p;hero.velocity=Vector3.ZERO;hero.desired_move=Vector3.ZERO
+	hero.attack_time=0.;hero.strike_done=true;hero.attack_cooldown=0.;hero.dodge_time=0.;hero.hitstop=0.
+	hero.invulnerable=.7
+	hero.facing=Vector3.FORWARD;hero.model.rotation.y=0.
+	hud.clear_controls();hud.map_open=false;hud.inventory_open=false
+	target_ring.hide();destination_ring.hide()
+	if not outdoors:
+		current_room=0 if p.z>0 else (1 if p.z>-21 else 2)
+		world_env.background_color=Color("#17282c");world_env.ambient_light_color=Color("#a0b3b3")
+		world_env.ambient_light_energy=.58;world_env.tonemap_exposure=.92
+		world_env.fog_light_color=Color("#223c40");world_env.fog_density=.012
+		key_light.light_color=Color("#b0c8ca");key_light.light_energy=.48
+		player_torch.light_energy=.39;camera.size=11.8
+	else:
+		world_env.background_color=Color("#28332d");world_env.ambient_light_color=Color("#c1ccbb")
+		world_env.ambient_light_energy=.67;world_env.tonemap_exposure=1.02
+		world_env.fog_light_color=Color("#617467");world_env.fog_density=.015
+		key_light.light_color=Color("#e9d7ae");key_light.light_energy=.91
+		player_torch.light_energy=.08;camera.size=13.7
+	camera_focus=hero.position+Vector3(0,.4,-.7);snap_camera()
+	current_area=""
+	if announce:
+		hud.notify("Cinderwood" if outdoors else "Ashen Crypt — The First Seal")
+		ring_effect(p,1.4,fx_teal,.6)
+	interaction_cd=.25
+
+func nearby_action()->String:
+	if not is_instance_valid(hero) or hero.dead:return ""
+	if zone=="wilds":
+		if flat_dist(hero.position,AshenWilds.KEEPER)<2.7:return "TALK / REST"
+		if flat_dist(hero.position,AshenWilds.ENTRY)<2.7:return "ENTER CRYPT"
+	else:
+		if flat_dist(hero.position,CRYPT_EXIT)<2.3 or (crypt_complete and flat_dist(hero.position,BOSS_EXIT)<2.4):return "RETURN TO WILDS"
+	return ""
+
+func interact()->void:
+	if state!="play" or hud.inventory_open or hud.map_open or interaction_cd>0:return
+	match nearby_action():
+		"TALK / REST":
+			hero.hp=hero.max_hp;essence=max_essence;potions=maxi(potions,3)
+			interaction_cd=.5
+			if crypt_complete and not reward_claimed:
+				reward_claimed=true;coins+=35
+				var reward:Dictionary={"name":"Mara's Oath","slot":"relic","power":6,"vitality":16,"armor":2,"rarity":"rare","icon":"relic"}
+				if items.size()<BAG_LIMIT:items.append(reward)
+				else:
+					spawn_loot(hero.position,true);drops[-1].item=reward
+				hud.notify("Mara: You have brought the forgotten home.  +35 ash")
+			elif not spoke_to_keeper:
+				spoke_to_keeper=true
+				hud.notify("Mara: Follow the northern road to the Ashen Crypt.")
+			else:hud.notify("Mara: Rest here. Life and draughts restored.")
+			ring_effect(hero.position,1.45,fx_teal,.6);sfx.play("memory",.6)
+		"ENTER CRYPT":
+			switch_zone("crypt",AshenDungeon.SPAWN)
+		"RETURN TO WILDS":
+			switch_zone("wilds",AshenWilds.RETURN)
+
+func respawn()->void:
+	if not hero.dead:return
+	hero.dead=false;hero.hp=hero.max_hp;hero.death_time=0.0;hero.hurt_time=0.
+	hero.model.rotation=Vector3.ZERO;hero.model.position=Vector3.ZERO;hero.hips.position.y=.82
+	hero.collision_layer=2;hero.collision_mask=1|4
+	potions=maxi(potions,3);essence=max_essence
+	state="play";hud.mode=state
+	switch_zone("wilds",AshenWilds.SPAWN)
+	hud.notify("Returned to Emberhollow")
+
 func start()->void:
 	state="play";hud.mode=state
-	hud.notify("Recover the names buried beneath the crypt.")
+	hud.notify("Speak to Mara or follow the northern road.")
 	if not test_mode and not visual_mode:
 		if music==null and ResourceLoader.exists("res://assets/audio/vale_of_ash.ogg"):
 			music=AudioStreamPlayer.new()
@@ -204,9 +351,16 @@ func setup_portrait()->void:
 func on_command(action:String)->void:
 	match action:
 		"start":start()
-		"restart":get_tree().reload_current_scene()
+		"restart":respawn()
+		"interact":interact()
+		"map":
+			if state=="play":
+				hud.map_open=not hud.map_open;hud.inventory_open=false
+				click_moving=false;click_target=null;hud.clear_controls();attack_buffer=0.
+		"close_map":hud.map_open=false;hud.clear_controls()
 		"inventory":
 			hud.inventory_open=not hud.inventory_open
+			hud.map_open=false
 			hud.selected_index=-1;hud.selected_slot="weapon"
 			click_moving=false;click_target=null;attack_buffer=0
 			hud.clear_controls()
@@ -239,8 +393,10 @@ func _unhandled_input(event:InputEvent)->void:
 			KEY_SHIFT:request_dodge()
 			KEY_R:drink_potion()
 			KEY_I: on_command("inventory")
-			KEY_ESCAPE: on_command("close_inventory")
-	if hud.inventory_open:return
+			KEY_M: on_command("map")
+			KEY_E: interact()
+			KEY_ESCAPE: on_command("close_inventory");on_command("close_map")
+	if hud.inventory_open or hud.map_open:return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index==MOUSE_BUTTON_RIGHT:
 			request_attack("cleave")
@@ -259,7 +415,7 @@ func click_at(screen:Vector2)->void:
 	var dir:=camera.project_ray_normal(screen)
 	if absf(dir.y)<0.0001:return
 	var hit:=origin+dir*(-origin.y/dir.y)
-	move_point=dungeon.nearest_ground(hit)
+	move_point=ground_at(hit)
 	click_moving=true;click_target=null
 	destination_ring.global_position=move_point+Vector3(0,0.035,0)
 	destination_ring.show()
@@ -268,7 +424,7 @@ func nearest_screen_enemy(pos:Vector2)->CryptFighter:
 	var best:CryptFighter
 	var d:=53.0
 	for m in enemies:
-		if m.dead or m.room!=current_room:continue
+		if m.dead or not enemy_active(m):continue
 		var p:=camera.unproject_position(m.global_position+Vector3.UP*(1.35 if m.kind=="boss" else 0.8))
 		var e:=p.distance_to(pos)
 		if e<d:best=m;d=e
@@ -284,13 +440,13 @@ func flat_dir(a:Vector3,b:Vector3)->Vector3:
 func nearest_enemy(r:float=9.0)->CryptFighter:
 	var best:CryptFighter;var dist:=r
 	for m in enemies:
-		if m.dead or m.room!=current_room:continue
+		if m.dead or not enemy_active(m):continue
 		var d:=flat_dist(hero.global_position,m.global_position)
 		if d<dist:dist=d;best=m
 	return best
 
 func request_attack(style:String,explicit:CryptFighter=null)->bool:
-	if state!="play" or hud.inventory_open or hero.dead:return false
+	if state!="play" or hud.inventory_open or hud.map_open or hero.dead:return false
 	if style=="cleave" and (essence<18 or cleave_cd>0):return false
 	var target:=explicit if is_instance_valid(explicit) else nearest_enemy(3.6)
 	var dir:=hero.facing
@@ -302,13 +458,14 @@ func request_attack(style:String,explicit:CryptFighter=null)->bool:
 	return true
 
 func request_dodge()->void:
-	if state!="play" or hud.inventory_open or dodge_cd>0:return
+	if state!="play" or hud.inventory_open or hud.map_open or dodge_cd>0:return
 	if hero.dodge(hero.desired_move):
 		dodge_cd=0.82;click_moving=false;click_target=null
 		sfx.play("swing",0.26)
+		dust_puff(hero.position,-hero.facing*.65,.74)
 
 func drink_potion()->void:
-	if state!="play" or potions<=0 or hero.hp>=hero.max_hp:return
+	if state!="play" or hud.inventory_open or hud.map_open or potions<=0 or hero.hp>=hero.max_hp:return
 	potions-=1
 	hero.hp=minf(hero.max_hp,hero.hp+43.0)
 	hud.notify("Life restored")
@@ -345,11 +502,14 @@ func update_movement()->void:
 
 func update_ai(m:CryptFighter,dt:float)->void:
 	if m.dead:return
-	if m.room!=current_room:
+	if not enemy_active(m):
 		m.desired_move=Vector3.ZERO;return
+	if zone=="wilds" and (hero.position.z>111.5 or flat_dist(m.position,m.goal)>13.5):
+		m.desired_move=flat_dir(m.position,m.goal) if flat_dist(m.position,m.goal)>1.2 else Vector3.ZERO
+		return
 	var d:=flat_dist(hero.global_position,m.global_position)
 	if d>10.0:
-		m.desired_move=Vector3.ZERO;return
+		m.desired_move=flat_dir(m.position,m.goal) if zone=="wilds" and flat_dist(m.position,m.goal)>1.4 else Vector3.ZERO;return
 	m.ai_delay=maxf(0,m.ai_delay-dt)
 	var range:=1.85 if m.kind!="boss" else 2.75
 	if m.kind=="archer":range=6.4
@@ -357,7 +517,7 @@ func update_ai(m:CryptFighter,dt:float)->void:
 	if m.attack_time>0:
 		m.desired_move=Vector3.ZERO;return
 	if d>range:
-		m.desired_move=dir
+		m.desired_move=steer_around(m,dir)
 	elif m.kind=="archer" and d<2.9:
 		m.desired_move=-dir
 	else:
@@ -365,20 +525,35 @@ func update_ai(m:CryptFighter,dt:float)->void:
 		m.facing=dir
 		if m.ai_delay<=0 and m.attack("shot" if m.kind=="archer" else ("slam" if m.kind=="boss" else "slash"),dir):
 			m.ai_delay=(0.8 if m.kind=="boss" else 0.65)+rng.randf_range(0,0.45)
-			if m.kind=="boss":telegraph(hero.global_position,2.35,0.75)
+			if m.kind=="boss":telegraph(m.global_position,3.1,.68)
+
+func steer_around(m:CryptFighter,dir:Vector3)->Vector3:
+	# Local avoidance keeps field enemies from endlessly walking into headstones,
+	# ruin walls or tree trunks. The long-distance leash still bounds encounters.
+	if dir.length_squared()<.01:return Vector3.ZERO
+	if not m.test_move(m.global_transform,dir*.63):return dir
+	for ang:float in [.72,-.72,1.26,-1.26]:
+		var candidate:=dir.rotated(Vector3.UP,ang)
+		if not m.test_move(m.global_transform,candidate*.63):return candidate
+	return Vector3.ZERO
 
 func _physics_process(dt:float)->void:
 	if not is_instance_valid(hero):return
 	if state=="play":
 		cleave_cd=maxf(0,cleave_cd-dt);dodge_cd=maxf(0,dodge_cd-dt)
+		interaction_cd=maxf(0.0,interaction_cd-dt)
 		essence=minf(max_essence,essence+dt*7)
-		if not hud.inventory_open:
+		if not hud.inventory_open and not hud.map_open:
 			update_movement()
 			if hud.attack_held or Input.is_physical_key_pressed(KEY_SPACE) or attack_buffer>0:
 				if request_attack("slash"):attack_buffer=0.0
 			attack_buffer=maxf(0.0,attack_buffer-dt)
 			hero.step(dt)
+			update_weapon_trail(dt)
 			for e in enemies:
+				if (e.room==-1)!=(zone=="wilds"):continue
+				if not enemy_active(e) and not e.dead:continue
+				if zone=="wilds" and flat_dist(hero.position,e.position)>22.0:continue
 				update_ai(e,dt);e.step(dt)
 			update_drops(dt);update_projectiles(dt);update_progress()
 			step_cd-=dt
@@ -391,7 +566,8 @@ func _physics_process(dt:float)->void:
 		if nearest:target_ring.global_position=nearest.global_position+Vector3(0,0.035,0)
 	elif state=="title":
 		hero.step(dt)
-		for e in enemies:e.step(dt)
+		for e in enemies:
+			if enemy_active(e) and flat_dist(e.position,hero.position)<18:e.step(dt)
 	update_effects(dt)
 	var target_focus:=hero.global_position+Vector3(0,0.4,-0.7)
 	camera_focus=camera_focus.lerp(target_focus,1.0-exp(-dt*8.0))
@@ -412,10 +588,10 @@ func on_strike(attacker:CryptFighter,style:String)->void:
 		var radius:=3.2 if style=="cleave" else 2.3
 		var threshold:float=-0.55 if style=="cleave" else 0.12
 		slash_effect(attacker.global_position,attacker.facing,radius,style=="cleave")
-		sfx.play("swing",0.65)
+		sfx.play("heavy_swing" if style=="cleave" else "swing",0.73)
 		var hit:=false
 		for e in enemies:
-			if e.dead or e.room!=current_room:continue
+			if e.dead or not enemy_active(e):continue
 			var dir:=flat_dir(hero.global_position,e.global_position)
 			if flat_dist(hero.global_position,e.global_position)<=radius+0.15 and dir.dot(hero.facing)>=threshold:
 				var amount:=roundf(power*(1.65 if style=="cleave" else 1.0)*rng.randf_range(0.92,1.09))
@@ -423,10 +599,10 @@ func on_strike(attacker:CryptFighter,style:String)->void:
 					hit=true
 					impact(e.global_position,dir,Color("#f9d4a2"),style=="cleave")
 		if hit:
-			screen_shake=0.42 if style=="cleave" else 0.19
+			screen_shake=0.57 if style=="cleave" else 0.23
 			hero.hitstop=.042 if style=="cleave" else .024
-			sfx.play("hit",0.8)
-	elif not hero.dead and attacker.room==current_room:
+			sfx.play("heavy_hit" if style=="cleave" else "hit",.9)
+	elif not hero.dead and enemy_active(attacker):
 		if style=="shot":spawn_projectile(attacker.global_position+Vector3.UP*1.0,flat_dir(attacker.global_position,hero.global_position),attacker.damage)
 		else:
 			var rad:=3.1 if style=="slam" else 1.95
@@ -438,13 +614,15 @@ func on_strike(attacker:CryptFighter,style:String)->void:
 func on_hurt(victim:CryptFighter,amount:float)->void:
 	var color:=Color("#e6a093") if victim==hero else Color("#f4d3a4")
 	damage_text(victim.global_position+Vector3.UP*(2.2 if victim.kind=="boss" else 1.85),str(int(amount)),color)
-	ring_effect(victim.global_position,0.62,Color("#cc9355"),0.25)
+	if victim==hero:shockwave(victim.global_position,.68,Color("#d46d55"),.20)
 	if victim==hero:screen_shake=0.25;sfx.play("hit",0.65)
 
 func on_killed(victim:CryptFighter)->void:
 	if victim==hero:
 		state="dead";hud.mode=state;return
-	kills+=1;room_counts[victim.room]-=1
+	kills+=1
+	if victim.room==-1:field_kills+=1
+	else:room_counts[victim.room]-=1
 	experience+=35 if victim.kind=="boss" else 15
 	coins+=rng.randi_range(5,11)
 	if kills%2==0 or victim.kind=="boss":spawn_loot(victim.global_position,victim.kind=="boss")
@@ -455,6 +633,11 @@ func on_killed(victim:CryptFighter)->void:
 		hud.notify("LEVEL %d — vitality and strike power increased"%hero_level)
 		ring_effect(hero.global_position,2.2,fx_teal,0.75)
 		sfx.play("memory",0.9)
+	if victim.room==-1:
+		if field_kills==field_total:
+			hud.notify("Cinderwood cleared — all field encounters defeated")
+			coins+=20;potions+=1
+		return
 	if room_counts[victim.room]<=0 and not room_done[victim.room]:
 		room_done[victim.room]=true
 		if victim.room<2:
@@ -463,8 +646,8 @@ func on_killed(victim:CryptFighter)->void:
 			potions+=1
 			sfx.play("memory",0.8)
 		else:
-			hud.notify("The Ashen Keeper has fallen")
-			state="victory";hud.mode=state
+			crypt_complete=true;boss_return.show()
+			hud.notify("The Ashen Keeper has fallen — return to Mara")
 			write_record()
 
 func write_record()->void:
@@ -478,6 +661,11 @@ func write_record()->void:
 	if f:f.store_string(JSON.stringify({"best_kills":maxi(old,kills),"completed":true,"version":VERSION}))
 
 func update_progress()->void:
+	if zone=="wilds":
+		var next_area:=wilds.location_name(hero.position)
+		if next_area!=current_area:
+			current_area=next_area
+		return
 	if current_room==0 and room_done[0] and hero.position.z<0.0:
 		current_room=1;hud.notify("The Hollow Nave")
 	if current_room==1 and room_done[1] and hero.position.z<-21.0:
@@ -504,73 +692,140 @@ func telegraph(p:Vector3,r:float,duration:float)->void:
 	n.position=p+Vector3.UP*0.065
 	effects.append({"node":n,"life":duration,"max":duration,"kind":"warning","base":n.scale})
 
-func slash_effect(p:Vector3,dir:Vector3,r:float,wide:bool,c:Color=Color("#f4d0a2"))->void:
-	# Tapered, twisted sword ribbon with separate luminous cutting edge.
-	var span:=3.5 if wide else 2.05
+func clear_weapon_trail()->void:
+	trail_history.clear()
+	if is_instance_valid(weapon_trail):
+		(weapon_trail.mesh as ImmediateMesh).clear_surfaces()
+		weapon_trail.hide()
+
+func update_weapon_trail(dt:float)->void:
+	if not is_instance_valid(weapon_trail):
+		var m:=Art.shader("res://shaders/swing.gdshader")
+		m.set_shader_parameter("tint",Color("#ffb866"));m.set_shader_parameter("trail",1.0)
+		m.set_shader_parameter("intensity",1.12)
+		weapon_trail=Art.mesh(self,ImmediateMesh.new(),m)
+		weapon_trail.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		weapon_trail.hide()
+	for i in range(trail_history.size()-1,-1,-1):
+		trail_history[i].age=float(trail_history[i].age)+dt
+		if trail_history[i].age>.17:trail_history.remove_at(i)
+	if hero.attack_time>0 and hero.attack_total>0:
+		var t:=1.0-hero.attack_time/hero.attack_total
+		if t>.12 and t<.77 and is_instance_valid(hero.blade):
+			var base:=hero.blade.to_global(Vector3(0,.29,0))
+			var tip:=hero.blade.to_global(Vector3(0,1.21,0))
+			if trail_history.is_empty() or tip.distance_to(trail_history[-1].tip)>.028:
+				trail_history.append({"base":base,"tip":tip,"age":0.})
+	if trail_history.size()<2:
+		weapon_trail.hide();return
+	var mesh:=weapon_trail.mesh as ImmediateMesh
+	mesh.clear_surfaces();mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(trail_history.size()-1):
+		var a:Dictionary=trail_history[i];var b:Dictionary=trail_history[i+1]
+		var u0:=clampf(1.0-float(a.age)/.17,0,1);var u1:=clampf(1.0-float(b.age)/.17,0,1)
+		var vertices:Array[Vector3]=[a.base,a.tip,b.base,b.tip]
+		for k:int in [0,1,3,0,3,2]:
+			mesh.surface_set_uv(Vector2(u0 if k<2 else u1,float(k%2)))
+			mesh.surface_add_vertex(vertices[k])
+	mesh.surface_end()
+	var mat:ShaderMaterial=weapon_trail.material_override
+	mat.set_shader_parameter("tint",Color("#ff9d46") if hero.attack_style=="cleave" else Color("#f6ddad"))
+	weapon_trail.show()
+
+func slash_effect(p:Vector3,dir:Vector3,r:float,wide:bool,c:Color=Color("#f4bb76"))->void:
+	# A fast cutting crest with several curved, trailing filaments.
+	# No single uniformly transparent crescent: each layer has its own radius,
+	# timing, tapered profile and core, and the held sword has a true pose trail.
+	var span:=3.78 if wide else 2.23
 	var center:=atan2(dir.x,dir.z)
-	var count:=36
-	for layer in 2:
+	var count:=32
+	for layer in (4 if wide else 3):
 		var v:=PackedVector3Array();var uv:=PackedVector2Array()
 		for i in count:
 			var u0:=float(i)/count;var u1:=float(i+1)/count
 			var verts:Array[Vector3]=[]
 			for u:float in [u0,u1]:
-				var a:=center-span*.5+span*u
-				var wave:=sin(PI*u)
-				var outer:=r*(.84+.12*wave)
-				var width:float=(.55 if wide else .37)*wave+.04
-				if layer==1:width*=.20
-				var y:=.69+wave*(.58 if wide else .36)+.20*(u-.5)
+				var a:=center-span*.53+span*u+float(layer)*.10
+				var wave:=pow(sin(PI*u),.65)
+				var outer:=r*(.81+.15*wave)-float(layer)*(.14 if wide else .12)
+				var width:float=(.72 if wide else .44)*wave+.015
+				if layer>0:width=(.09+.07*wave)*(.9 if layer==1 else .54)
+				var y:=.55+wave*(.75 if wide else .42)+.31*(u-.5)+float(layer)*.055
 				for j in 2:
 					var radial:=outer-width*(1-j)
-					verts.append(Vector3(sin(a)*radial,y+(j-.5)*.10,cos(a)*radial))
+					verts.append(Vector3(sin(a)*radial,y+(j-.5)*.11,cos(a)*radial))
 			for k:int in [0,1,3,0,3,2]:
 				v.append(verts[k]);uv.append(Vector2(u0 if k<2 else u1,float(k%2)))
 		var mat:=Art.shader("res://shaders/swing.gdshader")
-		mat.set_shader_parameter("tint",c if layer==0 else c.lightened(.42))
-		mat.set_shader_parameter("progress",.36)
+		mat.set_shader_parameter("tint",c if layer==0 else c.lightened(.23))
+		mat.set_shader_parameter("progress",.50-float(layer)*.08)
+		mat.set_shader_parameter("intensity",1.04 if layer==0 else .72)
 		var m:=Art.mesh(self,Art.mesh_from_triangles(v,PackedColorArray(),uv),mat,p)
 		m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var duration:=.30 if wide else .22
-		effects.append({"node":m,"life":duration,"max":duration,"kind":"slash","base":Vector3.ONE})
-	burst(p+dir*r*.67+Vector3.UP*.85,dir,c,15 if wide else 7,wide)
+		var duration:float=(.31 if wide else .21)+float(layer)*.025
+		effects.append({"node":m,"life":duration,"max":duration,"kind":"slash","base":Vector3.ONE,"offset":float(layer)*.08})
+	burst(p+dir*r*.72+Vector3.UP*.8,dir,c,28 if wide else 12,wide)
 	if wide:
-		ring_effect(p,r,c,.40)
-		burst(p+Vector3.UP*.11,Vector3.UP,Color("#86735b"),20,true)
+		shockwave(p,r*1.18,c,.44)
+		for j in range(6):
+			var ang:=center-1.55+float(j)*.62
+			dust_puff(p+Vector3(sin(ang),0,cos(ang))*r*.46,Vector3(sin(ang),0,cos(ang))*.8,.9)
+		flash_light(p+Vector3.UP*.85,c,2.2,.18)
 
 func burst(p:Vector3,dir:Vector3,c:Color,count:int,big:=false)->void:
-	var particle:=CPUParticles3D.new()
-	particle.position=p
-	particle.amount=count
-	particle.lifetime=.48 if big else .31
-	particle.one_shot=true
-	particle.explosiveness=1.0
-	particle.direction=dir.normalized()+Vector3.UP*.35
-	particle.spread=72.0 if big else 48.0
-	particle.gravity=Vector3(0,-6.5,0)
-	particle.initial_velocity_min=2.3 if big else 2.0
-	particle.initial_velocity_max=6.2 if big else 4.5
-	particle.scale_amount_min=.55;particle.scale_amount_max=1.35
-	var curve:=Curve.new();curve.add_point(Vector2(0,1));curve.add_point(Vector2(.35,.8));curve.add_point(Vector2(1,0))
-	particle.scale_amount_curve=curve
-	var mesh:=BoxMesh.new();mesh.size=Vector3(.045,.045,.16) if not big else Vector3(.062,.062,.19)
-	particle.mesh=mesh
-	var mat:=Art.mat(c,0.9,.75)
-	mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
-	particle.material_override=mat
-	particle.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(particle);particle.emitting=true
-	var timer:=get_tree().create_timer(particle.lifetime+.12)
-	timer.timeout.connect(particle.queue_free)
+	# Each burst is a single MultiMesh draw. Spark geometry stretches with
+	# velocity and fades through its lifetime, with a small bright hot core.
+	var mesh:=BoxMesh.new();mesh.size=Vector3(.035,.19,.035)
+	var material:=StandardMaterial3D.new();material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.vertex_color_use_as_albedo=true;material.albedo_color=Color.WHITE
+	material.emission_enabled=true;material.emission=Color("#f39f4e");material.emission_energy_multiplier=.55
+	var transforms:Array[Transform3D]=[]
+	var colors:Array[Color]=[]
+	var positions:Array[Vector3]=[]
+	var velocities:Array[Vector3]=[]
+	var scales:Array[float]=[]
+	for i in count:
+		var q:Vector3=(dir.normalized()*.62+Vector3(rng.randf_range(-1,1),rng.randf_range(.12,1.25),rng.randf_range(-1,1))).normalized()
+		var vel:=q*rng.randf_range(2.7,7.8 if big else 5.8)
+		var origin:=p+Vector3(rng.randf_range(-.10,.10),rng.randf_range(-.08,.08),rng.randf_range(-.1,.1))
+		var sc:=rng.randf_range(.55,1.4)
+		positions.append(origin);velocities.append(vel);scales.append(sc)
+		var basis:=Basis(Quaternion(Vector3.UP,vel.normalized())).scaled(Vector3(sc,sc*1.44,sc))
+		transforms.append(Transform3D(basis,origin));colors.append(c.lerp(Color("#fff1c2"),rng.randf_range(.22,.85)))
+	var node:=Art.multimesh(self,mesh,material,transforms,colors,false)
+	var life:=.47 if big else .32
+	effects.append({"node":node,"life":life,"max":life,"kind":"sparks","base":Vector3.ONE,"positions":positions,"velocities":velocities,"scales":scales,"colors":colors})
+
+func shockwave(p:Vector3,r:float,col:Color,duration:float)->void:
+	var plane:=PlaneMesh.new();plane.size=Vector2.ONE*r*2.
+	var mat:=Art.shader("res://shaders/impact.gdshader")
+	mat.set_shader_parameter("tint",col);mat.set_shader_parameter("mode",0.)
+	var n:=Art.mesh(self,plane,mat,p+Vector3.UP*.045,Vector3.ONE*.25)
+	n.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	effects.append({"node":n,"life":duration,"max":duration,"kind":"shock","base":Vector3.ONE})
+
+func dust_puff(p:Vector3,dir:Vector3,sz:float)->void:
+	var plane:=QuadMesh.new();plane.size=Vector2.ONE*sz
+	var mat:=Art.shader("res://shaders/dust.gdshader");mat.set_shader_parameter("seed",rng.randf()*14.)
+	var n:=Art.mesh(self,plane,mat,p+Vector3.UP*.19)
+	n.rotation=camera.rotation;n.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	effects.append({"node":n,"life":.58,"max":.58,"kind":"dust","base":Vector3.ONE,"velocity":dir})
+
+func flash_light(p:Vector3,c:Color,energy:float,duration:float)->void:
+	var n:=OmniLight3D.new();n.position=p;n.light_color=c;n.omni_range=3.5;n.light_energy=energy;n.shadow_enabled=false
+	add_child(n);effects.append({"node":n,"life":duration,"max":duration,"kind":"light","base":Vector3.ONE,"energy":energy})
 
 func impact(p:Vector3,dir:Vector3,c:Color,heavy:bool)->void:
-	burst(p+Vector3.UP*.95,dir,c,20 if heavy else 11,heavy)
-	var mat:=Art.mat(c.lightened(.32),.8,.6)
-	mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
-	var flash:=Art.ball(self,p+Vector3.UP*.89,Vector3(.33,.24,.33) if heavy else Vector3(.19,.14,.19),mat,4,8)
-	flash.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	effects.append({"node":flash,"life":.12,"max":.12,"kind":"flash","base":flash.scale})
+	burst(p+Vector3.UP*.95,dir,c,34 if heavy else 20,heavy)
+	var plane:=QuadMesh.new();plane.size=Vector2.ONE*(1.15 if heavy else .71)
+	var mat:=Art.shader("res://shaders/impact.gdshader")
+	mat.set_shader_parameter("tint",c);mat.set_shader_parameter("mode",1.)
+	var flash:=Art.mesh(self,plane,mat,p+Vector3.UP*.92)
+	flash.rotation=camera.rotation;flash.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	effects.append({"node":flash,"life":.17,"max":.17,"kind":"impact_flash","base":Vector3.ONE})
+	if heavy:
+		shockwave(p,1.0,Color("#f3a758"),.27)
+		dust_puff(p,dir*.8,.84)
 
 func damage_text(p:Vector3,txt:String,c:Color)->void:
 	var l:=Label3D.new();l.text=txt;l.font_size=42;l.pixel_size=0.0032;l.modulate=c
@@ -590,8 +845,35 @@ func update_effects(dt:float)->void:
 			"slash":
 				var mat:ShaderMaterial=(n as MeshInstance3D).material_override
 				mat.set_shader_parameter("fade",pow(fraction,.65))
-				mat.set_shader_parameter("progress",1.0-fraction+.36)
+				mat.set_shader_parameter("progress",1.0-fraction+.50-float(e.get("offset",0.0)))
 				n.scale=Vector3.ONE*(1.0+(1.0-fraction)*.12)
+			"impact_flash","shock","dust":
+				var mat:ShaderMaterial=(n as MeshInstance3D).material_override
+				mat.set_shader_parameter("fade",pow(fraction,.8))
+				var phase:=1.0-fraction
+				if e.kind=="shock":
+					mat.set_shader_parameter("phase",phase);n.scale=Vector3.ONE*(.28+.82*phase)
+				elif e.kind=="dust":
+					n.scale=Vector3.ONE*(.55+phase*1.25);n.position+=(e.velocity as Vector3)*dt+Vector3.UP*dt*.19
+				else:
+					mat.set_shader_parameter("phase",phase);n.scale=Vector3.ONE*(.8+phase*.65)
+			"light":
+				(n as OmniLight3D).light_energy=float(e.energy)*pow(fraction,2.)
+			"sparks":
+				var mm:MultiMesh=(n as MultiMeshInstance3D).multimesh
+				var positions:Array[Vector3]=e.positions;var velocities:Array[Vector3]=e.velocities
+				var shapes:Array[float]=e.scales;var colors:Array[Color]=e.colors
+				for j in mm.instance_count:
+					var vel:=velocities[j]
+					vel.y-=8.0*dt;vel*=1.-minf(.9,dt*1.7)
+					positions[j]+=vel*dt
+					if positions[j].y<.035:positions[j].y=.035;vel.y=absf(vel.y)*.25;vel*=.72
+					velocities[j]=vel
+					var size_value:=shapes[j]*clampf(fraction*2.0,.04,1.)
+					var orientation:=Quaternion(Vector3.UP,vel.normalized()) if vel.length_squared()>.001 else Quaternion.IDENTITY
+					var basis:=Basis(orientation).scaled(Vector3(size_value,size_value*(1.0+vel.length()*.23),size_value))
+					mm.set_instance_transform(j,Transform3D(basis,positions[j]))
+					mm.set_instance_color(j,colors[j]*clampf(fraction*1.7,0.,1.))
 			"number":
 				n.position.y+=dt*0.73
 				(n as Label3D).modulate.a=minf(1.0,fraction*2.5)
@@ -615,7 +897,7 @@ func update_projectiles(dt:float)->void:
 		n.position+=(q.dir as Vector3)*dt*8.8;q.life=float(q.life)-dt
 		if flat_dist(n.position,hero.position)<0.54:
 			hero.receive_hit(float(q.damage),n.position);q.life=0
-		if q.life<=0 or not dungeon.has_ground(n.position):
+		if q.life<=0 or not has_ground(n.position):
 			n.queue_free();projectiles.remove_at(i)
 		else:projectiles[i]=q
 
@@ -646,6 +928,7 @@ func spawn_loot(p:Vector3,rare:bool)->void:
 func update_drops(dt:float)->void:
 	for i in range(drops.size()-1,-1,-1):
 		var d:Dictionary=drops[i];var n:Node3D=d.node
+		if (n.position.z>60)!=(zone=="wilds"):continue
 		d.age=float(d.age)+dt
 		n.rotation.y+=dt*1.6
 		if flat_dist(hero.position,n.position)<1.22 and items.size()<BAG_LIMIT:
@@ -665,18 +948,55 @@ func update_hud()->void:
 	hud.items=items;hud.equipment=equipment
 	hud.attack_power=int(hero.damage)+stat_total("power")+(hero_level-1)*3
 	hud.armor=stat_total("armor")
-	hud.objective=["The First Seal","The Hollow Nave","The Ashen Keeper"][current_room]
-	hud.subtitle="Descend through the opened seal" if room_done[current_room] else "Defeat the forgotten   %d remaining"%room_counts[current_room]
+	hud.world_zone=zone
+	hud.player_map=Vector2(hero.position.x,hero.position.z)
+	hud.player_heading=Vector2(hero.facing.x,hero.facing.z)
+	hud.nearby_action=nearby_action()
+	hud.crypt_complete=crypt_complete
+	hud.field_kills=field_kills;hud.field_total=field_total
+	hud.map_enemies.clear()
+	for m in enemies:
+		if not m.dead and enemy_active(m) and flat_dist(hero.position,m.position)<12.0:
+			hud.map_enemies.append(Vector2(m.position.x,m.position.z))
 	hud.boss_max=0
-	if current_room==2:
-		for e in enemies:
-			if e.kind=="boss" and not e.dead:
-				hud.boss_hp=e.hp;hud.boss_max=e.max_hp;hud.boss_name="THE ASHEN KEEPER";break
+	if zone=="wilds":
+		hud.area_name=wilds.location_name(hero.position)
+		hud.objective="The Forgotten Oath"
+		if reward_claimed:hud.subtitle="Explore Cinderwood  •  %d/%d defeated"%[field_kills,field_total]
+		elif crypt_complete:hud.subtitle="Return to Mara in Emberhollow"
+		elif not spoke_to_keeper and hero.position.z>112:hud.subtitle="Speak to Mara or follow the northern road"
+		else:hud.subtitle="Find the Ashen Crypt  •  %d/%d field foes"%[field_kills,field_total]
+	else:
+		hud.area_name="ASHEN CRYPT"
+		hud.objective=["The First Seal","The Hollow Nave","The Ashen Keeper"][current_room]
+		hud.subtitle="Return to Cinderwood" if crypt_complete else ("Descend through the opened seal" if room_done[current_room] else "Defeat the forgotten   %d remaining"%room_counts[current_room])
+		if current_room==2:
+			for e in enemies:
+				if e.room==2 and e.kind=="boss" and not e.dead:
+					hud.boss_hp=e.hp;hud.boss_max=e.max_hp;hud.boss_name="THE ASHEN KEEPER";break
 
 func smoke_test()->void:
 	await get_tree().physics_frame
 	start()
-	assert(enemies.size()==11)
+	assert(enemies.size()==11+field_total and field_total==12)
+	assert(zone=="wilds" and wilds.visible and not dungeon.visible)
+	var world_before:=hero.position
+	click_moving=true;move_point=Vector3(4,0,114.7)
+	for tick in 75:await get_tree().physics_frame
+	click_moving=false
+	assert(hero.position.distance_to(world_before)>2.5 and wilds.has_ground(hero.position),"Field road movement")
+	hero.position=AshenWilds.KEEPER+Vector3(1.4,0,0)
+	hero.hp=47;potions=1;interaction_cd=0
+	interact();assert(spoke_to_keeper and hero.hp==hero.max_hp and potions==3)
+	var field_enemy:=enemies[11]
+	hero.position=field_enemy.position+Vector3(0,0,1.6)
+	field_enemy.receive_hit(999,hero.position);assert(field_kills==1 and room_counts[0]==3)
+	hero.position=AshenWilds.ENTRY;interaction_cd=0
+	interact();assert(zone=="crypt" and dungeon.visible and not wilds.visible)
+	assert(hero.position.distance_to(AshenDungeon.SPAWN)<.15)
+	# Leave and reenter without losing the field kill.
+	hero.position=CRYPT_EXIT;interaction_cd=0;interact();assert(zone=="wilds" and field_kills==1)
+	hero.position=AshenWilds.ENTRY;interaction_cd=0;interact();assert(zone=="crypt")
 	assert(hero.hp==hero.max_hp)
 	var before:=hero.position
 	click_moving=true;move_point=before+Vector3(0,0,-2.2)
@@ -688,7 +1008,11 @@ func smoke_test()->void:
 	hero.facing=Vector3.FORWARD;hero.attack_cooldown=0
 	var old_hp:=e.hp
 	assert(request_attack("slash",e))
-	for i in 40:await get_tree().physics_frame
+	var saw_trail:=false
+	for i in 40:
+		await get_tree().physics_frame
+		if is_instance_valid(weapon_trail) and weapon_trail.visible and trail_history.size()>=2:saw_trail=true
+	assert(saw_trail,"Weapon-pose trail generated during attack")
 	assert(e.hp<old_hp,"Melee should hit")
 	hero.attack_cooldown=0
 	assert(request_attack("cleave",e))
@@ -723,8 +1047,14 @@ func smoke_test()->void:
 	hero.position=Vector3(0,0,-23);update_progress();assert(current_room==2)
 	for m in enemies:
 		if m.room==2 and not m.dead:m.receive_hit(999,hero.position)
-	assert(state=="victory")
-	print("SMOKE PASS: movement, melee, moving attack, recovery evade, cleave, resource, potion, gates, loot, equipment swap, armor, progression, boss and victory")
+	assert(crypt_complete and state=="play" and boss_return.visible)
+	hero.position=BOSS_EXIT;interaction_cd=0;interact();assert(zone=="wilds")
+	hero.position=AshenWilds.KEEPER+Vector3(1.4,0,0);interaction_cd=0
+	var old_coins:=coins;interact();assert(reward_claimed and coins==old_coins+35)
+	# Death returns to town rather than discarding the run's equipment and kills.
+	hero.invulnerable=0;hero.receive_hit(9999,hero.position+Vector3.RIGHT);assert(state=="dead")
+	respawn();assert(state=="play" and not hero.dead and reward_claimed and stat_total("power")>0 and crypt_complete)
+	print("SMOKE PASS: movement, melee, moving attack, recovery evade, cleave, resource, potion, gates, loot, equipment swap, armor, progression, boss, world exploration, dungeon travel, quest reward, town recovery and checkpoint respawn")
 	get_tree().quit()
 
 func capture(folder:String,name_value:String)->void:
@@ -741,6 +1071,23 @@ func capture_test()->void:
 	await get_tree().physics_frame
 	await capture(folder,"01-title.png")
 	start()
+	hud.touch_mode=true
+	hero.position=Vector3(1.2,0,123.0);hud.toast_timer=0
+	await capture(folder,"06-village.png")
+	hero.position=Vector3(-16.1,0,101.1)
+	enemies[13].position=Vector3(-17.3,0,99.8)
+	hero.facing=flat_dir(hero.position,enemies[13].position)
+	slash_effect(hero.position,hero.facing,3.2,true)
+	impact(enemies[13].position,hero.facing,Color("#f9d4a2"),true)
+	update_effects(.08)
+	await capture(folder,"07-wild-combat.png")
+	hud.map_open=true
+	await capture(folder,"08-world-map.png")
+	hud.map_open=false
+	hero.position=AshenWilds.ENTRY+Vector3(0,0,1.1)
+	await capture(folder,"09-crypt-entrance.png")
+	switch_zone("crypt",AshenDungeon.SPAWN,false)
+	hud.touch_mode=false
 	hero.position=Vector3(0,0,9.3)
 	enemies[0].position=Vector3(-1.1,0,7.7);enemies[1].position=Vector3(2.0,0,7.5)
 	hero.facing=flat_dir(hero.position,enemies[0].position)
