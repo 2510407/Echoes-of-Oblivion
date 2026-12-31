@@ -3,6 +3,13 @@ extends Control
 
 signal command(name:String)
 var mode:="title"
+var has_save:=false
+var class_id:="warden"
+var talents:Dictionary={}
+var tree_open:=false
+var selected_talent:=0
+var signature_cd:=0.0
+var crit_chance:=5
 var touch_mode:=false
 var joy_id:=-1
 var joy_origin:=Vector2.ZERO
@@ -109,6 +116,18 @@ func button(key:String,r:Rect2,txt:String,accent:=false)->void:
 
 func icon(name:String,center:Vector2,s:float,color:Color)->void:
 	match name:
+		"bolt","nova","signature":
+			for i in 6:
+				var angle:=i*TAU/6.0
+				var u:=Vector2(cos(angle),sin(angle))
+				draw_line(center+u*s*.13,center+u*s*.34,color,2,true)
+			draw_arc(center,s*.22,0,TAU,32,color,2,true)
+			draw_circle(center,s*.09,color)
+		"arrow":
+			draw_line(center+Vector2(-s*.28,s*.28),center+Vector2(s*.28,-s*.28),color,3,true)
+			draw_line(center+Vector2(s*.28,-s*.28),center+Vector2(.0,-s*.28),color,2,true)
+			draw_line(center+Vector2(s*.28,-s*.28),center+Vector2(s*.28,0),color,2,true)
+			draw_line(center+Vector2(-s*.07,s*.28),center+Vector2(-s*.28,s*.07),color,2,true)
 		"slash":
 			draw_line(center+Vector2(-s*.32,s*.31),center+Vector2(s*.30,-s*.31),color,3,true)
 			draw_line(center+Vector2(-s*.38,s*.08),center+Vector2(-s*.08,s*.38),color,2,true)
@@ -139,7 +158,10 @@ func skill(key:String,r:Rect2,txt:String,cd:float,color:Color,shortcut:String)->
 	active_buttons[key]=r
 	frame_rect(r,Color("#201b18") if cd<=0 else Color("#191c1b"),Color("#9e8052") if cd<=0 else Color("#55564e"))
 	var c:=r.get_center()
-	icon(key,c+Vector2(0,-4),minf(r.size.x,r.size.y)*0.77,color if cd<=0 else color.darkened(0.6))
+	var effective_key:=key
+	if key=="slash" and class_id!="warden":effective_key="bolt" if class_id=="emberweaver" else "arrow"
+	if key=="cleave" and class_id!="warden":effective_key="nova" if class_id=="emberweaver" else "arrow"
+	icon(effective_key,c+Vector2(0,-4),minf(r.size.x,r.size.y)*0.77,color if cd<=0 else color.darkened(0.6))
 	if cd>0:
 		draw_rect(Rect2(r.position,Vector2(r.size.x,r.size.y*clampf(cd/2.5,0,1))),Color(0.0,0.01,0.015,0.50))
 		text_at("%.1f"%cd,c+Vector2(0,5),17,INK,true)
@@ -150,6 +172,8 @@ func _draw()->void:
 	var wh:=size
 	if wh.x<1:return
 	active_buttons.clear()
+	if mode=="class_select":
+		draw_class_select(wh);return
 	if mode=="title":
 		draw_rect(Rect2(Vector2.ZERO,wh),Color(0.009,0.016,0.020,0.48))
 		for i in 24:
@@ -161,8 +185,11 @@ func _draw()->void:
 		rule(Vector2(x-165,wh.y*0.28+100),Vector2(x+165,wh.y*0.28+100),Color("#9b885e"))
 		text_at("CINDERWOOD",Vector2(x,wh.y*0.28+130),17,GOLD,true)
 		text_at("The world has forgotten your name.",Vector2(x,wh.y*0.28+165),16,MUTE,true)
-		button("start",Rect2(x-165,wh.y*0.68,330,55),"BEGIN JOURNEY",true)
-		text_at("ARPG PROTOTYPE   /   v0.5.1",Vector2(x,wh.y-30),12,MUTE,true)
+		if has_save:
+			button("continue",Rect2(x-165,wh.y*.64,330,55),"CONTINUE JOURNEY",true)
+			button("start",Rect2(x-165,wh.y*.74,330,48),"NEW JOURNEY")
+		else:button("start",Rect2(x-165,wh.y*0.68,330,55),"BEGIN JOURNEY",true)
+		text_at("ARPG PROTOTYPE   /   v0.6.0",Vector2(x,wh.y-30),12,MUTE,true)
 		return
 	if mode=="dead" or mode=="victory":
 		draw_rect(Rect2(Vector2.ZERO,wh),Color(0.005,0.015,0.019,0.75))
@@ -176,7 +203,11 @@ func _draw()->void:
 		draw_rect(Rect2(0,i*9,wh.x,9),Color(0.01,0.018,0.022,0.035*(10-i)))
 	text_at(area_name,Vector2(26,31),16,GOLD)
 	draw_zone_map(Rect2(25,70,145,148))
-	text_at("LEVEL %d   /   %d ASH"%[level,coins],Vector2(26,53),12,MUTE)
+	text_at("LV %d   /   %d ASH"%[level,coins],Vector2(26,53),12,MUTE)
+	button("tree",Rect2(25,247,145,35),"TALENTS  "+str(RPGData.points(talents,level)),RPGData.points(talents,level)>0)
+	var spec:=RPGData.data(class_id)
+	var color:=Color(spec.color)
+	var names:Array=spec.skills
 	var rx:=wh.x-27
 	var ow:=font.get_string_size(objective,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x
 	text_at(objective,Vector2(rx-ow,31),17,GOLD)
@@ -202,7 +233,7 @@ func _draw()->void:
 	text_at("LIFE",Vector2(resource_x,resource_y-1),10,GOLD)
 	text_at("%d / %d"%[ceili(hp),ceili(hp_max)],Vector2(resource_x+health_w-65,resource_y-1),12,INK)
 	bar(Rect2(resource_x,resource_y+5,health_w,18),hp,hp_max,Color("#ac3538"),"")
-	text_at("ESSENCE",Vector2(resource_x,resource_y+38),10,GOLD)
+	text_at(str(spec.resource),Vector2(resource_x,resource_y+38),10,GOLD)
 	bar(Rect2(resource_x,resource_y+42,health_w,12),essence,essence_max,Color("#3b8390"),"")
 	var xp_left:=resource_x;var xp_y:=resource_y+60
 	bar(Rect2(xp_left,xp_y,health_w,5),xp,xp_next,GOLD,"")
@@ -213,26 +244,29 @@ func _draw()->void:
 		draw_arc(jcenter,54,0,TAU,48,Color(0.72,0.72,0.62,0.60),2,true)
 		draw_circle(jcenter+(Vector2.ZERO if joy_id<0 else joystick*35),23,Color(.60,.51,.34,.70))
 		var r:=wh.x-86
-		skill("slash",Rect2(r-6,wh.y-116,72,72),"ATTACK",cooldown,Color("#e5c08d"),"")
-		skill("cleave",Rect2(r-89,wh.y-159,66,66),"CLEAVE",cleave_cd,Color("#f4b066"),"")
+		skill("slash",Rect2(r-6,wh.y-116,72,72),str(names[0]),cooldown,color,"")
+		skill("cleave",Rect2(r-89,wh.y-159,66,66),str(names[1]),cleave_cd,color,"")
+		skill("signature",Rect2(r-165,wh.y-175,63,63),str(names[2]) if RPGData.rank(talents,"signature") else "LOCKED",signature_cd,color if RPGData.rank(talents,"signature") else MUTE,"")
 		skill("dodge",Rect2(r-162,wh.y-94,63,63),"EVADE",dodge_cd,TEAL,"")
 		skill("potion",Rect2(r-8,wh.y-191,62,62),str(potions),0,Color("#dc8781"),"")
 		skill("inventory",Rect2(wh.x-63,wh.y-252,43,43),"BAG",0,GOLD,"")
 	else:
 		var x:=wh.x*0.5-90
-		frame_rect(Rect2(x-10,wh.y-94,280,81),Color("#151617"),Color("#6f5e43"))
-		skill("slash",Rect2(x,wh.y-83,60,61),"ATTACK",cooldown,Color("#e5c08d"),"LMB")
-		skill("cleave",Rect2(x+68,wh.y-83,60,61),"CLEAVE",cleave_cd,Color("#f5a765"),"Q")
-		skill("dodge",Rect2(x+136,wh.y-83,60,61),"EVADE",dodge_cd,TEAL,"SHIFT")
-		skill("potion",Rect2(x+204,wh.y-83,60,61),str(potions),0,Color("#db8680"),"R")
+		frame_rect(Rect2(x-10,wh.y-94,348,81),Color("#151617"),Color("#6f5e43"))
+		skill("slash",Rect2(x,wh.y-83,60,61),str(names[0]),cooldown,color,"LMB")
+		skill("cleave",Rect2(x+68,wh.y-83,60,61),str(names[1]),cleave_cd,color,"Q")
+		skill("signature",Rect2(x+136,wh.y-83,60,61),str(names[2]) if RPGData.rank(talents,"signature") else "LOCKED",signature_cd,color if RPGData.rank(talents,"signature") else MUTE,"F")
+		skill("dodge",Rect2(x+204,wh.y-83,60,61),"EVADE",dodge_cd,TEAL,"SHIFT")
+		skill("potion",Rect2(x+272,wh.y-83,60,61),str(potions),0,Color("#db8680"),"R")
 		skill("inventory",Rect2(wh.x-75,wh.y-75,50,50),"BAG",0,GOLD,"I")
 		text_at("WASD / Click to move",Vector2(wh.x-222,wh.y-91),12,MUTE)
 	if nearby_action!="":
 		var action_rect:=Rect2(wh.x*.5-127,wh.y-171,254,47)
 		button("interact",action_rect,nearby_action if touch_mode else "[E] "+nearby_action,true)
-	text_at("v0.5.1",Vector2(wh.x-67,wh.y-10),10,MUTE)
+	text_at("v0.6.0",Vector2(wh.x-67,wh.y-10),10,MUTE)
 	if inventory_open:draw_inventory(wh)
 	elif map_open:draw_map_screen(wh)
+	elif tree_open:draw_tree(wh)
 
 func map_loc(p:Vector2,r:Rect2,bounds:Rect2)->Vector2:
 	return r.position+(p-bounds.position)/bounds.size*r.size
@@ -347,6 +381,7 @@ func draw_map_screen(wh:Vector2)->void:
 
 func rarity_color(item:Dictionary)->Color:
 	match str(item.get("rarity","common")):
+		"legendary":return Color("#f29b66")
 		"rare":return Color("#e6b96a")
 		"uncommon":return Color("#83b9d0")
 		_:return Color("#d6d0bd")
@@ -368,6 +403,15 @@ func item_icon(name:String,c:Vector2,s:float,tint:Color,ghost:=false)->void:
 		draw_line(base-axis*s*.04,base-axis*s*.31,Color("#624737") if not ghost else d,s*.075,true)
 		draw_circle(base-axis*s*.34,s*.062,b)
 		draw_line(top,base,e,s*.025,true)
+	elif name=="staff":
+		draw_line(c+Vector2(-s*.26,s*.41),c+Vector2(s*.17,-s*.22),b,s*.07,true)
+		draw_arc(c+Vector2(s*.20,-s*.25),s*.16,0,TAU,30,e,s*.045,true)
+		polygon_shape([c+Vector2(s*.20,-s*.40),c+Vector2(s*.31,-s*.25),c+Vector2(s*.20,-s*.10),c+Vector2(s*.09,-s*.25)],tint)
+	elif name=="bow":
+		draw_arc(c+Vector2(-s*.10,0),s*.36,-PI*.50,PI*.50,32,b,s*.085,true)
+		draw_line(c+Vector2(-s*.10,-s*.36),c+Vector2(-s*.10,s*.36),e,s*.018,true)
+		draw_line(c+Vector2(-s*.25,s*.13),c+Vector2(s*.36,-s*.13),e,s*.035,true)
+		polygon_shape([c+Vector2(s*.36,-s*.13),c+Vector2(s*.18,-s*.17),c+Vector2(s*.24,-s*.02)],m)
 	elif name=="helm":
 		polygon_shape([c+Vector2(-s*.31,s*.17),c+Vector2(-s*.28,-s*.18),c+Vector2(-s*.12,-s*.36),c+Vector2(s*.12,-s*.36),c+Vector2(s*.29,-s*.18),c+Vector2(s*.31,s*.17),c+Vector2(s*.18,s*.31),c+Vector2(-s*.18,s*.31)],m)
 		polygon_shape([c+Vector2(-s*.28,-s*.18),c+Vector2(0,-s*.41),c+Vector2(s*.28,-s*.18),c+Vector2(0,-s*.1)],e)
@@ -420,7 +464,7 @@ func draw_inventory(wh:Vector2)->void:
 	var left:=Rect2(r.position+Vector2(16,70),Vector2(r.size.x*.45-23,r.size.y-86))
 	var right:=Rect2(Vector2(left.end.x+14,left.position.y),Vector2(r.end.x-left.end.x-30,left.size.y))
 	draw_rect(Rect2(r.position+Vector2(7,7),Vector2(r.size.x-14,54)),Color("#25211e"))
-	text_at("THE WANDERER",r.position+Vector2(26,38),24,GOLD,false,serif)
+	text_at(str(RPGData.data(class_id).name).to_upper(),r.position+Vector2(26,38),24,GOLD,false,serif)
 	text_at("LEVEL %d"%level,r.position+Vector2(300,37),14,INK)
 	var title_x:=right.position.x+14
 	text_at("RELIC SATCHEL",Vector2(title_x,r.position.y+37),24,GOLD,false,serif)
@@ -452,16 +496,16 @@ func draw_inventory(wh:Vector2)->void:
 	# Readable stat strip beneath character.
 	var stat_y:=left.end.y-125
 	rule(Vector2(left.position.x+15,stat_y),Vector2(left.end.x-15,stat_y),Color("#716146"))
-	var names:Array[String]=["STRIKE POWER","ARMOR","VITALITY"]
-	var values:Array[String]=[str(attack_power),str(armor),str(roundi(hp_max))]
-	for i in 3:
-		var x:=left.position.x+left.size.x*(i+.5)/3.0
+	var names:Array[String]=["POWER","ARMOR","LIFE","CRIT"]
+	var values:Array[String]=[str(attack_power),str(armor),str(roundi(hp_max)),str(crit_chance)+"%"]
+	for i in 4:
+		var x:=left.position.x+left.size.x*(i+.5)/4.0
 		text_at(values[i],Vector2(x,stat_y+42),29,GOLD,true,serif)
 		text_at(names[i],Vector2(x,stat_y+65),12,MUTE,true)
-		if i<2:rule(Vector2(left.position.x+left.size.x*(i+1)/3.0,stat_y+14),Vector2(left.position.x+left.size.x*(i+1)/3.0,stat_y+70),Color("#423f36"))
+		if i<3:rule(Vector2(left.position.x+left.size.x*(i+1)/4.0,stat_y+14),Vector2(left.position.x+left.size.x*(i+1)/4.0,stat_y+70),Color("#423f36"))
 	text_at("%d ASH     •     %d HEALING DRAUGHTS"%[coins,potions],Vector2(left.get_center().x,left.end.y-19),14,GOLD,true)
 	# Backpack grid is a full 5 x 4; empty cells retain real capacity.
-	var cell:=minf(76.0,(right.size.x-90)/5)
+	var cell:=minf(67.0,(right.size.x-90)/5)
 	var gap:=7.0
 	var gx:=right.position.x+(right.size.x-(cell*5+gap*4))/2.0
 	var gy:=right.position.y+16
@@ -483,19 +527,18 @@ func draw_inventory(wh:Vector2)->void:
 		var col:=rarity_color(selected)
 		text_at(str(selected.get("name","Relic")),detail.position+Vector2(15,27),21,col,false,serif)
 		var status:="IN SATCHEL" if bag_selected else "EQUIPPED"
-		text_at(str(selected.get("rarity","common")).to_upper()+"  /  "+str(selected.get("slot","weapon")).to_upper()+"  /  "+status,detail.position+Vector2(15,47),11,MUTE)
-		var line_y:=detail.position.y+65
+		text_at(str(selected.get("rarity","common")).to_upper()+"  /  "+str(selected.get("slot","weapon")).to_upper()+"  /  ILVL "+str(selected.get("item_level",1))+"  /  "+status,detail.position+Vector2(15,47),11,MUTE)
 		var equipped:Dictionary=equipment.get(str(selected.get("slot","weapon")),{})
-		for k:String in ["power","armor","vitality"]:
+		var line:=0
+		for k:String in RPGData.STAT_LABELS.keys():
 			var value:=int(selected.get(k,0))
 			var old:=int(equipped.get(k,0))
 			if value==0 and (old==0 or not bag_selected):continue
-			var label_name:="Strike power" if k=="power" else "Armor" if k=="armor" else "Vitality"
-			text_at("+%d %s"%[value,label_name],Vector2(detail.position.x+15,line_y),15,INK)
-			if bag_selected:
-				var diff:=value-old
-				if diff!=0:text_at(("+%d" if diff>0 else "%d")%diff,Vector2(detail.position.x+185,line_y),14,Color("#a2c89f") if diff>0 else Color("#d98476"))
-			line_y+=21
+			var col_x:=detail.position.x+15+(line%2)*(detail.size.x*.49)
+			var line_y:=detail.position.y+70+floori(line/2.0)*20
+			var suffix:="  (%+d)"%(value-old) if bag_selected and value!=old else ""
+			text_at(RPGData.stat_text(k,value)+suffix,Vector2(col_x,line_y),13,Color("#a2c89f") if bag_selected and value>old else Color("#d98476") if bag_selected and value<old else INK)
+			line+=1
 		if bag_selected:
 			button("equip_selected",Rect2(detail.end.x-155,detail.end.y-49,140,37),"EQUIP",true)
 		elif selected_slot!="weapon" and items.size()<20:
@@ -509,6 +552,7 @@ func button_at(p:Vector2)->String:
 	keys.reverse()
 	for key:String in keys:
 		if map_open and key!="close_map":continue
+		if tree_open and not (key.begins_with("talent_") or key in ["learn","reset_tree","close_tree"]):continue
 		if inventory_open and not (key.begins_with("item_") or key.begins_with("slot_") or key in ["equip_selected","unequip_selected","close_inventory"]):continue
 		if (active_buttons[key] as Rect2).has_point(p):return key
 	return ""
@@ -524,7 +568,7 @@ func _input(event:InputEvent)->void:
 				command.emit(action)
 				get_viewport().set_input_as_handled()
 				return
-			if mode=="play" and not inventory_open and not map_open and touch.position.x<size.x*0.46 and touch.position.y>size.y*0.45 and joy_id<0:
+			if mode=="play" and not inventory_open and not map_open and not tree_open and touch.position.x<size.x*0.46 and touch.position.y>size.y*0.45 and joy_id<0:
 				joy_id=touch.index;joy_origin=touch.position;joy_pos=touch.position;joystick=Vector2.ZERO
 				get_viewport().set_input_as_handled()
 		elif touch.index==attack_touch_id:
@@ -542,3 +586,84 @@ func _input(event:InputEvent)->void:
 		if action!="":
 			command.emit(action)
 			get_viewport().set_input_as_handled()
+
+
+func draw_class_select(wh:Vector2)->void:
+	draw_rect(Rect2(Vector2.ZERO,wh),Color(.013,.019,.021,.91))
+	text_at("CHOOSE YOUR OATH",Vector2(wh.x*.5,64),37,GOLD,true,serif)
+	text_at("Three paths through Cinderwood",Vector2(wh.x*.5,94),15,MUTE,true)
+	var cw:=minf(350.,(wh.x-120)/3.0)
+	var start_x:=(wh.x-3*cw-40)*.5
+	for i in 3:
+		var id:String=RPGData.ORDER[i]
+		var spec:=RPGData.data(id)
+		var r:=Rect2(start_x+i*(cw+20),120,cw,462)
+		var selected:=class_id==id
+		var color:=Color(spec.color)
+		frame_rect(r,Color("#242725") if selected else Color("#171b1b"),color if selected else Color("#56504a"))
+		active_buttons["class_"+id]=r
+		var c:=Vector2(r.get_center().x,r.position.y+134)
+		for j in range(10,0,-1):draw_circle(c,float(j)*10,Color(color.r,color.g,color.b,.028))
+		draw_arc(c,89,0,TAU,64,color.darkened(.6),1,true)
+		if selected and portrait:draw_texture_rect(portrait,Rect2(c.x-91,c.y-112,182,237),false)
+		else:item_icon(spec.icon,c,142,color)
+		text_at(str(spec.name).to_upper(),Vector2(c.x,r.position.y+273),23,color,true,serif)
+		text_at(spec.title,Vector2(c.x,r.position.y+300),16,INK,true)
+		text_at(spec.desc,Vector2(c.x,r.position.y+323),13,MUTE,true)
+		rule(Vector2(r.position.x+22,r.position.y+339),Vector2(r.end.x-22,r.position.y+339),Color("#615843"))
+		text_at("%d LIFE      %d POWER"%[spec.hp,spec.power],Vector2(c.x,r.position.y+364),16,INK,true)
+		var names:Array=spec.skills
+		text_at(" / ".join(names),Vector2(c.x,r.position.y+392),13,color,true)
+		text_at("SELECTED" if selected else "SELECT",Vector2(c.x,r.end.y-20),15,GOLD if selected else MUTE,true)
+	button("begin_class",Rect2(wh.x*.5-160,wh.y-106,320,55),"REPLACE SAVE & BEGIN" if has_save else "ENTER CINDERWOOD",true)
+	if has_save:text_at("Starting a new journey replaces the existing save.",Vector2(wh.x*.5,wh.y-31),13,MUTE,true)
+	button("back_title",Rect2(26,wh.y-69,118,38),"BACK")
+
+func draw_tree(wh:Vector2)->void:
+	active_buttons.clear()
+	draw_rect(Rect2(Vector2.ZERO,wh),Color(.008,.012,.013,.91))
+	var outer:=Rect2(46,32,wh.x-92,wh.y-64)
+	frame_rect(outer,Color("#1b1b19"),Color("#92754e"))
+	var spec:=RPGData.data(class_id)
+	var color:=Color(spec.color)
+	text_at(str(spec.name).to_upper()+"  /  TALENTS",outer.position+Vector2(25,42),27,GOLD,false,serif)
+	var points:=RPGData.points(talents,level)
+	text_at("%d AVAILABLE POINTS    •    LEVEL %d"%[points,level],Vector2(outer.end.x-340,outer.position.y+40),16,color)
+	button("close_tree",Rect2(outer.end.x-49,outer.position.y+10,38,39),"×")
+	var w:=(outer.size.x-80)/3.0
+	var x0:=outer.position.x+20
+	var y0:=outer.position.y+110
+	var gap:=86.0
+	var branches:=["MASTERY","RITES","SURVIVAL"]
+	for col in 3:
+		var x:=x0+col*(w+20)
+		text_at(branches[col],Vector2(x+w*.5,y0-16),16,GOLD,true,serif)
+		for row in 4:
+			var i:=col*4+row
+			var key:String=RPGData.KEYS[i]
+			var rank:=RPGData.rank(talents,key)
+			var valid:=RPGData.can_learn(talents,level,i)
+			var r:=Rect2(x,y0+row*gap,w,66)
+			if row>0:draw_line(Vector2(r.get_center().x,r.position.y-20),Vector2(r.get_center().x,r.position.y),color if RPGData.rank(talents,RPGData.KEYS[i-1])>0 else Color("#4b4a3f"),2,true)
+			frame_rect(r,Color("#32302a") if selected_talent==i else Color("#232622") if rank>0 else Color("#191c1b"),color if selected_talent==i or valid else Color("#535347"))
+			active_buttons["talent_"+str(i)]=r
+			var c:=r.position+Vector2(32,33)
+			icon("signature" if i==5 else "slash" if col==0 else "nova" if col==1 else "inventory",c,38,color if rank>0 or valid else MUTE.darkened(.25))
+			text_at(str(RPGData.NAMES[class_id][i]),r.position+Vector2(59,25),16,INK if valid or rank>0 else MUTE)
+			text_at("RANK %d / %d   •   LEVEL %d"%[rank,RPGData.limit(i),RPGData.min_level(i)],r.position+Vector2(59,46),11,color if rank>0 else MUTE)
+			if rank>0:draw_circle(Vector2(r.end.x-18,r.position.y+21),5,color)
+	var detail:=Rect2(outer.position.x+20,outer.end.y-158,outer.size.x-40,137)
+	frame_rect(detail,Color("#28231e"),Color("#75624b"))
+	var i:=clampi(selected_talent,0,11)
+	text_at(str(RPGData.NAMES[class_id][i]),detail.position+Vector2(20,32),23,GOLD,false,serif)
+	text_at(str(RPGData.DESC[i]),detail.position+Vector2(20,60),16,INK)
+	var req:="Requires level %d"%RPGData.min_level(i)
+	if i%4>0:req+="  •  "+str(RPGData.NAMES[class_id][i-1])+" rank 1"
+	text_at(req,detail.position+Vector2(20,88),13,MUTE)
+	if i==5:
+		var effect:="Damage nearby foes and gain 45% damage reduction for 4s" if class_id=="warden" else "Detonate a wide area of flame" if class_id=="emberweaver" else "Fire three piercing arrows"
+		text_at(effect,detail.position+Vector2(20,112),13,color)
+	var can:=RPGData.can_learn(talents,level,i)
+	if can:button("learn",Rect2(detail.end.x-190,detail.position.y+25,170,43),"LEARN  •  1 PT",true)
+	else:text_at("UNAVAILABLE" if RPGData.rank(talents,RPGData.KEYS[i])<RPGData.limit(i) else "MASTERED",Vector2(detail.end.x-105,detail.position.y+52),14,MUTE,true)
+	button("reset_tree",Rect2(detail.end.x-190,detail.end.y-49,170,35),"REFUND ALL")

@@ -5,6 +5,9 @@ signal struck(attacker:CryptFighter,style:String)
 signal killed(victim:CryptFighter)
 signal hurt(victim:CryptFighter,damage:float)
 var kind:="hero"
+var class_id:="warden"
+var attack_speed:=1.0
+var guard_time:=0.0
 var hp:=100.0
 var max_hp:=100.0
 var damage:=18.0
@@ -64,7 +67,10 @@ func _ready()->void:
 	shape.height=1.66 if kind!="boss" else 2.4
 	var c:=CollisionShape3D.new();c.shape=shape;c.position.y=shape.height*0.5
 	add_child(c)
-	if kind=="boss":
+	if kind=="hero":
+		var spec:=RPGData.data(class_id)
+		max_hp=float(spec.hp);damage=float(spec.power);speed=float(spec.speed)
+	elif kind=="boss":
 		max_hp=280;damage=23;speed=2.5
 	elif kind=="archer":
 		max_hp=54;damage=12;speed=2.7
@@ -84,8 +90,12 @@ func build_model()->void:
 	var boss:=kind=="boss"
 	var guard:=kind=="guard"
 	var archer:=kind=="archer"
+	var mage:=kind=="hero" and class_id=="emberweaver"
+	var ranger:=kind=="hero" and class_id=="veilstrider"
 	var armored:=is_hero or boss or guard
 	var cloth_color:=Color("#765344") if npc else Color("#32636a") if is_hero else (Color("#693a30") if boss else Color("#514740") if guard else Color("#4b5553"))
+	if mage:cloth_color=Color("#8e4532")
+	if ranger:cloth_color=Color("#596d40")
 	var cloth_mat:=Art.shader("res://shaders/cloth.gdshader");cloth_mat.set_shader_parameter("tint",cloth_color)
 	var cloth_dark:=Art.mat(Color("#223437") if is_hero else Color("#272826"))
 	var leather:=CharacterArt.forged(Color("#594438") if is_hero else Color("#423429"),0.0)
@@ -107,18 +117,18 @@ func build_model()->void:
 	CharacterArt.formed(hips,Vector3.ZERO,[Vector4(-.13,.18,.12,0),Vector4(-.08,.23,.14,0),Vector4(.06,.21,.13,0),Vector4(.12,.16,.11,0)],leather if armored else bone)
 	if armored:
 		CharacterArt.formed(chest,Vector3.ZERO,[Vector4(-.05,.16,.12,0),Vector4(.08,.19,.145,.005),Vector4(.24,.28,.18,.015),Vector4(.37,.27,.17,.012),Vector4(.43,.17,.115,0),Vector4(.46,.10,.085,0)],cloth_mat,16)
-		var cuirass:=CharacterArt.plate(chest,Vector3(0,.26,-.145),.48 if not boss else .61,.37,.095,iron,brass)
+		var cuirass:=CharacterArt.plate(chest,Vector3(0,.26,-.145),.34 if mage else .40 if ranger else .61 if boss else .48,.28 if mage else .37,.065 if mage or ranger else .095,iron,brass)
 		CharacterArt.plate(cuirass,Vector3(0,-.04,-.09),.19,.25,.036,steel,edge)
-		for j in range(3):
+		for j in range(1 if mage else 2 if ranger else 3):
 			CharacterArt.plate(chest,Vector3(0,.075-j*.055,-.145),.31+j*.015,.10,.05,iron,edge)
 		for side:float in [-1,1]:
-			CharacterArt.plate(hips,Vector3(side*.17,-.17,-.06),.22,.32,.06,iron,brass,Vector3(-.09,side*.35,side*.13))
+			if not mage:CharacterArt.plate(hips,Vector3(side*.17,-.17,-.06),.15 if ranger else .22,.26 if ranger else .32,.06,iron,brass,Vector3(-.09,side*.35,side*.13))
 			Art.beam(chest,Vector3(side*.21,.39,.15),Vector3(side*.13,.09,.14),.027,leather,.024,5)
 			Art.ball(chest,Vector3(side*.19,.36,-.22),Vector3(.075,.075,.04),brass,6,10)
 		Art.beam(chest,Vector3(-.22,.43,-.18),Vector3(.17,.01,-.19),.034,leather_light,.026,5)
 		# Long split textile panels under hip armour.
 		for side:float in [-1,1]:
-			CharacterArt.formed(hips,Vector3(side*.13,-.12,.025),[Vector4(-.38,.11,.055,.015),Vector4(-.15,.14,.085,.006),Vector4(.04,.13,.09,0)],cloth_mat,10,Vector3(.08,0,side*.08))
+			CharacterArt.formed(hips,Vector3(side*.13,-.12,.025),[Vector4(-.55 if mage else -.38,.14 if mage else .11,.055,.015),Vector4(-.15,.14,.085,.006),Vector4(.04,.13,.09,0)],cloth_mat,10,Vector3(.08,0,side*.08))
 	else:
 		Art.beam(chest,Vector3(0,-.055,.025),Vector3(0,.44,.035),.047,bone_dark,.053,8)
 		for j in 6:
@@ -180,6 +190,22 @@ func build_model()->void:
 			if boss:CharacterArt.plate(head,Vector3(0,.26,-.148),.12,.19,.06,brass,edge)
 		elif archer:
 			CharacterArt.formed(head,Vector3(0,.2,.06),[Vector4(-.09,.16,.14,0),Vector4(.06,.17,.15,0),Vector4(.17,.115,.10,.07),Vector4(.20,.002,.002,.05)],cloth_mat,16)
+	if mage:
+		var rune:=Art.mat(Color("#f3a660"),.45,.85)
+		Art.ball(chest,Vector3(0,.28,-.25),Vector3(.15,.19,.08),rune,5,8)
+		var circlet:Array[Vector3]=[Vector3(-.13,.23,-.16),Vector3(-.06,.29,-.21),Vector3(0,.32,-.23),Vector3(.06,.29,-.21),Vector3(.13,.23,-.16)]
+		CharacterArt.curve(head,circlet,.017,brass,.9,6)
+		Art.ball(head,Vector3(0,.29,-.235),Vector3(.05,.075,.035),rune,5,8)
+	if ranger:
+		Art.ball(head,Vector3(0,.025,-.15),Vector3(.22,.16,.115),cloth_dark,8,12)
+		var quiver:=CryptArt.pivot(chest,Vector3(.21,.19,.21))
+		quiver.rotation.z=-.42
+		Art.cone(quiver,Vector3.ZERO,.55,.084,.12,leather,10)
+		Art.cone(quiver,Vector3(0,.24,0),.07,.13,.13,brass,10)
+		for j in 4:
+			var x:float=(j-1.5)*.043
+			Art.beam(quiver,Vector3(x,.12,0),Vector3(x,.52+float(j%2)*.065,0),.014,edge,.012,5)
+			Art.beam(quiver,Vector3(x,.43,0),Vector3(x,.54,.037),.026,cloth_mat,.008,5)
 	cloak=CryptArt.pivot(chest,Vector3(0,.37,.16))
 	if is_hero or boss or guard or archer:
 		Art.mesh(cloak,cape_mesh(),cloth_mat)
@@ -210,7 +236,7 @@ func build_model()->void:
 		arms.append(arm);elbows.append(elbow)
 		Art.ball(arm,Vector3(0,-.035,0),Vector3(.21,.20,.22),cloth_mat if armored else bone,8,14)
 		if armored:
-			for j in 3:
+			for j in (1 if mage else 2 if ranger else 3):
 				CharacterArt.plate(arm,Vector3(side*.045,-.015-j*.059,-.079),.28-j*.035,.15,.085,iron,brass,Vector3(.12,side*.36,side*.14))
 			if boss:Art.beam(arm,Vector3(side*.07,.05,0),Vector3(side*.24,.20,0),.07,steel,0.002,6)
 		Art.cone(arm,Vector3(0,-.16,0),.23,.06,.079,leather if armored else bone,10)
@@ -228,15 +254,20 @@ func build_model()->void:
 			if npc:
 				Art.beam(blade,Vector3(0,-.65,0),Vector3(0,.75,0),.047,leather,.039,8)
 				Art.ball(blade,Vector3(0,.78,0),Vector3(.12,.14,.12),brass,5,8)
-			elif archer:
+			elif archer or mage:
 				# Rune staff: held by its centre and cast from the glowing head.
 				Art.beam(blade,Vector3(0,-.45,0),Vector3(0,.66,0),.041,leather,.045,8)
 				for k in 4:Art.cone(blade,Vector3(0,.40+k*.05,0),.026,.053,.053,brass,8)
 				var p:Array[Vector3]=[Vector3(-.06,.65,0),Vector3(-.17,.79,0),Vector3(-.09,.94,0),Vector3(0,1.0,0),Vector3(.09,.94,0),Vector3(.17,.79,0),Vector3(.06,.65,0)]
 				CharacterArt.curve(blade,p,.037,iron,.05,7)
 				Art.ball(blade,Vector3(0,.83,0),Vector3(.13,.19,.13),eye,5,8)
+			elif ranger:
+				var bow_points:Array[Vector3]=[Vector3(0,-.73,-.14),Vector3(0,-.50,.10),Vector3(0,-.22,.16),Vector3.ZERO,Vector3(0,.22,.16),Vector3(0,.50,.10),Vector3(0,.73,-.14)]
+				CharacterArt.curve(blade,bow_points,.043,leather_light,.5,8)
+				Art.beam(blade,bow_points[0],bow_points[-1],.009,edge,.009,5)
+				Art.beam(blade,Vector3(0,-.12,0),Vector3(0,.12,0),.053,iron,.053,8)
 			else:CharacterArt.sword(blade,1.04 if is_hero else 1.28 if boss else .78,steel,edge,brass,leather,boss)
-		elif guard or boss:
+		elif guard or boss or (kind=="hero" and class_id=="warden"):
 			var shield:=CryptArt.pivot(elbow,Vector3(-.06,-.115,-.10));shield.rotation.y=.25
 			CharacterArt.plate(shield,Vector3.ZERO,.42 if guard else .46,.60,.15,iron,brass)
 			CharacterArt.plate(shield,Vector3(0,.02,-.115),.16,.36,.055,steel,edge)
@@ -266,6 +297,7 @@ func attack(style:="slash",direction:=Vector3.ZERO)->bool:
 	attack_style=style
 	attack_direction=facing
 	attack_total=0.46 if style=="slash" else (0.66 if style=="cleave" else 0.9)
+	if kind=="hero":attack_total/=attack_speed
 	if kind=="boss": attack_total=0.98
 	attack_time=attack_total
 	attack_cooldown=attack_total+0.05
@@ -282,6 +314,7 @@ func dodge(dir:Vector3)->bool:
 func receive_hit(amount:float,source:Vector3)->bool:
 	if dead or invulnerable>0:return false
 	amount=amount*(100.0/(100.0+defense*5.0))
+	if guard_time>0:amount*=.55
 	hp=maxf(0,hp-amount)
 	hurt_time=0.19
 	if kind not in ["hero","boss","npc"]:
@@ -307,6 +340,7 @@ func step(dt:float)->void:
 	if hitstop>0:
 		hitstop=maxf(0.0,hitstop-dt)
 		return
+	guard_time=maxf(0,guard_time-dt)
 	attack_cooldown=maxf(0,attack_cooldown-dt)
 	hurt_time=maxf(0,hurt_time-dt)
 	invulnerable=maxf(0,invulnerable-dt)
@@ -320,7 +354,7 @@ func step(dt:float)->void:
 	if attack_time>0:
 		if kind=="hero":
 			var progress:=1.0-attack_time/attack_total
-			var speed_factor:=0.38 if attack_style=="slash" else 0.15
+			var speed_factor:=(0.65 if class_id!="warden" else 0.38) if attack_style=="slash" else 0.25
 			if progress>0.46:speed_factor=lerpf(speed_factor,1.0,smoothstep(0.46,0.94,progress))
 			move_dir*=speed_factor
 			facing=attack_direction
@@ -380,7 +414,13 @@ func animate(dt:float,s:float)->void:
 			chest.rotation.y=-0.28
 			arms[1].rotation=Vector3(-1.72+0.8*swing,0.0,-0.26)
 			elbows[1].rotation.x=-0.6
-		if blade:blade.rotation.x=-PI/2.0+sin(swing*PI)*0.35
+		if kind=="hero" and class_id!="warden":
+			chest.rotation.y=-.25 if class_id=="emberweaver" else -.65
+			arms[1].rotation=Vector3(-1.5+0.48*swing,0,-.28)
+			elbows[1].rotation.x=-.34
+			arms[0].rotation=Vector3(-1.15,-.35,.28)
+			if blade:blade.rotation.x=0.0 if class_id=="veilstrider" else -.35
+		elif blade:blade.rotation.x=-PI/2.0+sin(swing*PI)*0.35
 	else: chest.rotation.y=lerpf(chest.rotation.y,0.0,dt*13)
 	if dodge_time>0:
 		chest.rotation.x=-0.55

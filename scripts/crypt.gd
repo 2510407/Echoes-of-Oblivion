@@ -1,6 +1,13 @@
 extends Node3D
 
-const VERSION:="0.5.1"
+const VERSION:="0.6.0"
+var class_id:="warden"
+var talents:Dictionary={}
+var signature_cd:=0.0
+var cast_point:=Vector3.ZERO
+var run_path:="user://cinderwood_run_v1.json"
+var run_elapsed:=0.0
+var run_active:=false
 const STARTER:={"name":"Wanderer's Blade","slot":"weapon","power":0,"armor":0,"vitality":0,"rarity":"common","icon":"sword"}
 const BAG_LIMIT:=20
 var dungeon:AshenDungeon
@@ -93,6 +100,7 @@ func _ready()->void:
 	call_deferred("setup_portrait")
 	state="title"
 	hud.mode=state
+	hud.has_save=not read_run().is_empty()
 	camera_focus=hero.global_position
 	snap_camera()
 	if test_mode:call_deferred("smoke_test")
@@ -165,7 +173,7 @@ func spawn_game()->void:
 
 func spawn_fighter(kind:String,pos:Vector3,index:int)->CryptFighter:
 	var f:=CryptFighter.new()
-	f.kind=kind;f.room=index;f.position=pos;add_child(f)
+	f.kind=kind;f.class_id=class_id;f.room=index;f.position=pos;add_child(f)
 	f.struck.connect(on_strike)
 	f.killed.connect(on_killed)
 	f.hurt.connect(on_hurt)
@@ -213,7 +221,7 @@ func switch_zone(next:String,p:Vector3,announce:=true)->void:
 	hero.attack_time=0.;hero.strike_done=true;hero.attack_cooldown=0.;hero.dodge_time=0.;hero.hitstop=0.
 	hero.invulnerable=.7
 	hero.facing=Vector3.FORWARD;hero.model.rotation.y=0.
-	hud.clear_controls();hud.map_open=false;hud.inventory_open=false
+	hud.clear_controls();hud.map_open=false;hud.inventory_open=false;hud.tree_open=false
 	target_ring.hide();destination_ring.hide()
 	if not outdoors:
 		current_room=0 if p.z>0 else (1 if p.z>-21 else 2)
@@ -245,7 +253,7 @@ func nearby_action()->String:
 	return ""
 
 func interact()->void:
-	if state!="play" or hud.inventory_open or hud.map_open or interaction_cd>0:return
+	if state!="play" or hud.inventory_open or hud.map_open or hud.tree_open or interaction_cd>0:return
 	match nearby_action():
 		"TALK / REST":
 			hero.hp=hero.max_hp;essence=max_essence;potions=maxi(potions,3)
@@ -266,6 +274,7 @@ func interact()->void:
 			switch_zone("crypt",AshenDungeon.SPAWN)
 		"RETURN TO WILDS":
 			switch_zone("wilds",AshenWilds.RETURN)
+	save_run()
 
 func respawn()->void:
 	if not hero.dead:return
@@ -277,8 +286,36 @@ func respawn()->void:
 	switch_zone("wilds",AshenWilds.SPAWN)
 	hud.notify("Returned to Emberhollow")
 
+func choose_class(id:String)->void:
+	if id not in RPGData.ORDER:return
+	class_id=id
+	var previous:=hero
+	var pos:=hero.position
+	previous.hide();previous.collision_layer=0;previous.collision_mask=0;previous.queue_free()
+	hero=spawn_fighter("hero",pos,-1)
+	hero.model.rotation.y=0.0;hero.facing=Vector3.FORWARD
+	var spec:=RPGData.data(id)
+	equipment={"weapon":{"name":spec.weapon,"slot":"weapon","power":0,"rarity":"common","icon":spec.icon,"item_level":1}}
+	if is_instance_valid(portrait_view):
+		var world:=portrait_model.get_parent()
+		portrait_model.queue_free()
+		portrait_model=hero.model.duplicate() as Node3D
+		portrait_model.position=Vector3.ZERO;portrait_model.rotation=Vector3.ZERO
+		world.add_child(portrait_model)
+		portrait_view.render_target_update_mode=SubViewport.UPDATE_ONCE
+	refresh_gear()
+	essence=max_essence
+	update_hud()
+
+func talent(key:String)->int:return RPGData.rank(talents,key)
+
+func power()->float:
+	return (hero.damage+stat_total("power")+(hero_level-1)*3.0)*(1.0+.08*talent("power"))
+
+func attack_range()->float:return 2.1 if class_id=="warden" else 7.8
+
 func start()->void:
-	state="play";hud.mode=state
+	state="play";hud.mode=state;run_active=true
 	hud.notify("Speak to Mara or follow the northern road.")
 	if not test_mode and not visual_mode:
 		if music==null and ResourceLoader.exists("res://assets/audio/vale_of_ash.ogg"):
@@ -295,9 +332,14 @@ func stat_total(stat:String)->int:
 
 func refresh_gear()->void:
 	var previous:=hero.max_hp
-	hero.max_hp=100.0+(hero_level-1)*14.0+stat_total("vitality")
+	var spec:=RPGData.data(class_id)
+	hero.max_hp=float(spec.hp)+(hero_level-1)*14.0+stat_total("vitality")+10*talent("vitality")
 	hero.hp=clampf(hero.hp+maxf(0,hero.max_hp-previous),1,hero.max_hp)
-	hero.defense=float(stat_total("armor"))
+	hero.defense=float(stat_total("armor")+3*talent("armor"))
+	hero.attack_speed=1.0+.01*stat_total("haste")+.06*talent("haste")
+	hero.speed=float(spec.speed)*(1.0+.01*stat_total("move"))
+	max_essence=60.0+stat_total("capacity")+8*talent("capacity")
+	essence=minf(essence,max_essence)
 	update_hud()
 
 func equip_item(i:int)->void:
@@ -311,14 +353,14 @@ func equip_item(i:int)->void:
 	hud.selected_index=-1
 	hud.selected_slot=slot
 	hud.notify("Equipped "+str(item["name"]))
-	refresh_gear()
+	refresh_gear();save_run()
 
 func unequip_item(slot:String)->void:
 	if not equipment.has(slot) or items.size()>=BAG_LIMIT:return
 	if slot=="weapon":return
 	items.append(equipment[slot]);equipment.erase(slot)
 	hud.selected_slot="";hud.selected_index=items.size()-1
-	refresh_gear()
+	refresh_gear();save_run()
 
 func setup_portrait()->void:
 	if not is_instance_valid(hero):return
@@ -350,17 +392,38 @@ func setup_portrait()->void:
 
 func on_command(action:String)->void:
 	match action:
-		"start":start()
+		"start":
+			state="class_select";hud.mode=state;choose_class(class_id)
+		"begin_class":
+			if state=="class_select":
+				start();save_run()
+		"continue":
+			if state=="title":load_run()
+		"back_title":
+			state="title";hud.mode=state
+		"tree":
+			if state=="play":
+				hud.tree_open=not hud.tree_open;hud.inventory_open=false;hud.map_open=false
+				click_moving=false;click_target=null;attack_buffer=0;hud.clear_controls()
+		"close_tree":hud.tree_open=false;hud.clear_controls()
+		"learn":
+			var i:=hud.selected_talent
+			if RPGData.can_learn(talents,hero_level,i):
+				var key:String=RPGData.KEYS[i]
+				talents[key]=talent(key)+1;refresh_gear();sfx.play("memory",.65);save_run()
+		"reset_tree":
+			talents.clear();refresh_gear();save_run()
+		"signature":request_attack("signature")
 		"restart":respawn()
 		"interact":interact()
 		"map":
 			if state=="play":
-				hud.map_open=not hud.map_open;hud.inventory_open=false
+				hud.map_open=not hud.map_open;hud.inventory_open=false;hud.tree_open=false
 				click_moving=false;click_target=null;hud.clear_controls();attack_buffer=0.
 		"close_map":hud.map_open=false;hud.clear_controls()
 		"inventory":
 			hud.inventory_open=not hud.inventory_open
-			hud.map_open=false
+			hud.map_open=false;hud.tree_open=false
 			hud.selected_index=-1;hud.selected_slot="weapon"
 			click_moving=false;click_target=null;attack_buffer=0
 			hud.clear_controls()
@@ -375,7 +438,9 @@ func on_command(action:String)->void:
 		"equip_selected":equip_item(hud.selected_index)
 		"unequip_selected":unequip_item(hud.selected_slot)
 		_:
-			if action.begins_with("item_"):
+			if action.begins_with("class_") and state=="class_select":choose_class(action.trim_prefix("class_"))
+			elif action.begins_with("talent_"):hud.selected_talent=action.trim_prefix("talent_").to_int()
+			elif action.begins_with("item_"):
 				hud.selected_index=action.trim_prefix("item_").to_int();hud.selected_slot=""
 			elif action.begins_with("slot_"):
 				hud.selected_slot=action.trim_prefix("slot_");hud.selected_index=-1
@@ -383,20 +448,22 @@ func on_command(action:String)->void:
 
 func _unhandled_input(event:InputEvent)->void:
 	if state=="title":
-		if event is InputEventKey and event.pressed and event.keycode==KEY_ENTER:start()
+		if event is InputEventKey and event.pressed and event.keycode==KEY_ENTER:on_command("start")
 		return
 	if state!="play":return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_Q,KEY_2:request_attack("cleave")
+			KEY_F,KEY_3:request_attack("signature")
+			KEY_T:on_command("tree")
 			KEY_SPACE,KEY_1:request_attack("slash")
 			KEY_SHIFT:request_dodge()
 			KEY_R:drink_potion()
 			KEY_I: on_command("inventory")
 			KEY_M: on_command("map")
 			KEY_E: interact()
-			KEY_ESCAPE: on_command("close_inventory");on_command("close_map")
-	if hud.inventory_open or hud.map_open:return
+			KEY_ESCAPE: on_command("close_inventory");on_command("close_map");on_command("close_tree")
+	if hud.inventory_open or hud.map_open or hud.tree_open:return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index==MOUSE_BUTTON_RIGHT:
 			request_attack("cleave")
@@ -409,7 +476,7 @@ func click_at(screen:Vector2)->void:
 	var best:=nearest_screen_enemy(screen)
 	if is_instance_valid(best):
 		click_target=best;click_moving=false
-		if flat_dist(hero.global_position,best.global_position)<2.1:request_attack("slash",best)
+		if flat_dist(hero.global_position,best.global_position)<attack_range():request_attack("slash",best)
 		return
 	var origin:=camera.project_ray_origin(screen)
 	var dir:=camera.project_ray_normal(screen)
@@ -446,26 +513,29 @@ func nearest_enemy(r:float=9.0)->CryptFighter:
 	return best
 
 func request_attack(style:String,explicit:CryptFighter=null)->bool:
-	if state!="play" or hud.inventory_open or hud.map_open or hero.dead:return false
+	if state!="play" or hud.inventory_open or hud.map_open or hud.tree_open or hero.dead:return false
 	if style=="cleave" and (essence<18 or cleave_cd>0):return false
-	var target:=explicit if is_instance_valid(explicit) else nearest_enemy(3.6)
+	if style=="signature" and (talent("signature")==0 or essence<30 or signature_cd>0):return false
+	var target:=explicit if is_instance_valid(explicit) else nearest_enemy(3.6 if class_id=="warden" else 9.0)
 	var dir:=hero.facing
 	if is_instance_valid(target):dir=flat_dir(hero.global_position,target.global_position)
 	if not hero.attack(style,dir):return false
 	click_moving=false
 	if not is_instance_valid(explicit):click_target=null
+	cast_point=target.position if is_instance_valid(target) else hero.position+dir*4.0
 	if style=="cleave":essence-=18;cleave_cd=2.2
+	elif style=="signature":essence-=30;signature_cd=8.0*(1.0-.10*talent("recovery"))
 	return true
 
 func request_dodge()->void:
-	if state!="play" or hud.inventory_open or hud.map_open or dodge_cd>0:return
+	if state!="play" or hud.inventory_open or hud.map_open or hud.tree_open or dodge_cd>0:return
 	if hero.dodge(hero.desired_move):
 		dodge_cd=0.82;click_moving=false;click_target=null
 		sfx.play("swing",0.26)
 		dust_puff(hero.position,-hero.facing*.65,.74)
 
 func drink_potion()->void:
-	if state!="play" or hud.inventory_open or hud.map_open or potions<=0 or hero.hp>=hero.max_hp:return
+	if state!="play" or hud.inventory_open or hud.map_open or hud.tree_open or potions<=0 or hero.hp>=hero.max_hp:return
 	potions-=1
 	hero.hp=minf(hero.max_hp,hero.hp+43.0)
 	hud.notify("Life restored")
@@ -489,7 +559,7 @@ func update_movement()->void:
 	if axis.length_squared()>0.01:
 		hero.desired_move=world_direction(axis);click_moving=false;click_target=null
 	elif is_instance_valid(click_target) and not click_target.dead:
-		if flat_dist(hero.global_position,click_target.global_position)>1.85:
+		if flat_dist(hero.global_position,click_target.global_position)>attack_range()-.25:
 			hero.desired_move=flat_dir(hero.global_position,click_target.global_position)
 		else:
 			hero.desired_move=Vector3.ZERO
@@ -540,10 +610,12 @@ func steer_around(m:CryptFighter,dir:Vector3)->Vector3:
 func _physics_process(dt:float)->void:
 	if not is_instance_valid(hero):return
 	if state=="play":
-		cleave_cd=maxf(0,cleave_cd-dt);dodge_cd=maxf(0,dodge_cd-dt)
+		run_elapsed+=dt
+		if run_elapsed>=8.0:save_run()
+		cleave_cd=maxf(0,cleave_cd-dt);dodge_cd=maxf(0,dodge_cd-dt);signature_cd=maxf(0,signature_cd-dt)
 		interaction_cd=maxf(0.0,interaction_cd-dt)
-		essence=minf(max_essence,essence+dt*7)
-		if not hud.inventory_open and not hud.map_open:
+		essence=minf(max_essence,essence+dt*(7+stat_total("regen")+1.5*talent("regen")))
+		if not hud.inventory_open and not hud.map_open and not hud.tree_open:
 			update_movement()
 			if hud.attack_held or Input.is_physical_key_pressed(KEY_SPACE) or attack_buffer>0:
 				if request_attack("slash"):attack_buffer=0.0
@@ -564,7 +636,7 @@ func _physics_process(dt:float)->void:
 		var nearest:=nearest_enemy(6.0)
 		target_ring.visible=is_instance_valid(nearest)
 		if nearest:target_ring.global_position=nearest.global_position+Vector3(0,0.035,0)
-	elif state=="title":
+	elif state=="title" or state=="class_select":
 		hero.step(dt)
 		for e in enemies:
 			if enemy_active(e) and flat_dist(e.position,hero.position)<18:e.step(dt)
@@ -584,9 +656,13 @@ func snap_camera()->void:
 func on_strike(attacker:CryptFighter,style:String)->void:
 	if state!="play":return
 	if attacker==hero:
-		var power:=hero.damage+float(stat_total("power"))+(hero_level-1)*3.0
-		var radius:=3.2 if style=="cleave" else 2.3
-		var threshold:float=-0.55 if style=="cleave" else 0.12
+		if class_id!="warden":
+			ranged_strike(style);return
+		var amount_base:=skill_power(style)
+		var radius:=4.1 if style=="signature" else 3.2 if style=="cleave" else 2.3
+		var threshold:float=-1.01 if style=="signature" else -0.55 if style=="cleave" else 0.12
+		if style=="signature":
+			hero.guard_time=4.0;shockwave(hero.position,4.1,fx_teal,.7);ring_effect(hero.position,2.3,fx_teal,.9);flash_light(hero.position+Vector3.UP,fx_teal,3,.3)
 		slash_effect(attacker.global_position,attacker.facing,radius,style=="cleave")
 		sfx.play("heavy_swing" if style=="cleave" else "swing",0.73)
 		var hit:=false
@@ -594,8 +670,7 @@ func on_strike(attacker:CryptFighter,style:String)->void:
 			if e.dead or not enemy_active(e):continue
 			var dir:=flat_dir(hero.global_position,e.global_position)
 			if flat_dist(hero.global_position,e.global_position)<=radius+0.15 and dir.dot(hero.facing)>=threshold:
-				var amount:=roundf(power*(1.65 if style=="cleave" else 1.0)*rng.randf_range(0.92,1.09))
-				if e.receive_hit(amount,hero.global_position):
+				if player_hit(e,amount_base,hero.global_position):
 					hit=true
 					impact(e.global_position,dir,Color("#f2aa63"),style=="cleave")
 		if hit:
@@ -611,6 +686,52 @@ func on_strike(attacker:CryptFighter,style:String)->void:
 			if flat_dist(attacker.global_position,hero.global_position)<rad and (dir.dot(attacker.facing)>0.05 or style=="slam"):
 				hero.receive_hit(attacker.damage,attacker.global_position)
 
+func skill_power(style:String)->float:
+	var base:=power()
+	if style=="cleave":return base*1.65*(1.0+.12*talent("secondary")+.01*stat_total("skill"))
+	if style=="signature":return base*2.65*(1.0+.20*talent("ultimate")+.01*stat_total("skill"))
+	return base
+
+func player_hit(e:CryptFighter,amount:float,source:Vector3)->bool:
+	var crit:=rng.randf()<minf(.8,.05+.05*talent("crit")+.01*stat_total("crit"))
+	if not e.receive_hit(maxf(1,roundf(amount*rng.randf_range(.93,1.07)*(1.65 if crit else 1.0))),source):return false
+	hero.hp=minf(hero.max_hp,hero.hp+2*talent("leech")+stat_total("leech"))
+	if crit:damage_text(e.position+Vector3.UP*2.15,"CRITICAL",Color("#f5ce82"))
+	return true
+
+func ranged_strike(style:String)->void:
+	var dir:=hero.attack_direction
+	var p:=hero.position
+	var c:=Color("#f9ac63") if class_id=="emberweaver" else Color("#b7e19d")
+	var amount:=skill_power(style)
+	if class_id=="emberweaver" and style!="slash":
+		var center:=cast_point
+		if flat_dist(p,center)>9.0:center=p+dir*8.0
+		var line:=PhysicsRayQueryParameters3D.create(p+Vector3.UP*.8,center+Vector3.UP*.8,1)
+		var wall:=get_world_3d().direct_space_state.intersect_ray(line)
+		if not wall.is_empty():center=wall.position-Vector3.UP*.8-dir*.35
+		var radius:=3.8 if style=="signature" else 2.6
+		shockwave(center,radius,c,.6);ring_effect(center,radius*.75,c,.8)
+		burst(center+Vector3.UP*.45,Vector3.UP,c,45 if style=="signature" else 27,true)
+		flash_light(center+Vector3.UP*.8,c,3.2,.3)
+		for j in (8 if style=="signature" else 4):
+			var a:=float(j)*TAU/8.0
+			var q:=center+Vector3(sin(a),0,cos(a))*radius*.6
+			burst(q+Vector3.UP*.35,Vector3.UP,c,9,true)
+		for e in enemies:
+			if not e.dead and enemy_active(e) and flat_dist(e.position,center)<radius:
+				if player_hit(e,amount,center):impact(e.position,dir,c,true)
+		screen_shake=.45;sfx.play("heavy_hit",.8)
+	else:
+		var angles:Array[float]=[0.]
+		if style=="cleave":angles=[-.40,-.20,0.,.20,.40]
+		if style=="signature":angles=[-.13,0.,.13]
+		for a in angles:
+			spawn_friendly(p+Vector3.UP*.97,dir.rotated(Vector3.UP,a),amount*(.72 if style=="cleave" else .82 if style=="signature" else 1.0),style=="signature",c)
+		burst(p+dir*.5+Vector3.UP*.97,dir,c,9)
+		flash_light(p+Vector3.UP*.9,c,.85,.15)
+		sfx.play("swing",.65)
+
 func on_hurt(victim:CryptFighter,amount:float)->void:
 	var color:=Color("#e6a093") if victim==hero else Color("#f4d3a4")
 	damage_text(victim.global_position+Vector3.UP*(2.2 if victim.kind=="boss" else 1.85),str(int(amount)),color)
@@ -619,7 +740,7 @@ func on_hurt(victim:CryptFighter,amount:float)->void:
 
 func on_killed(victim:CryptFighter)->void:
 	if victim==hero:
-		state="dead";hud.mode=state;return
+		save_run();state="dead";hud.mode=state;return
 	kills+=1
 	if victim.room==-1:field_kills+=1
 	else:room_counts[victim.room]-=1
@@ -628,16 +749,16 @@ func on_killed(victim:CryptFighter)->void:
 	if kills%2==0 or victim.kind=="boss":spawn_loot(victim.global_position,victim.kind=="boss")
 	if kills%4==0:potions+=1
 	while experience>=xp_next:
-		experience-=xp_next;hero_level+=1;xp_next+=30
+		experience-=xp_next;hero_level+=1;xp_next+=16
 		refresh_gear();hero.hp=minf(hero.max_hp,hero.hp+15)
-		hud.notify("LEVEL %d — vitality and strike power increased"%hero_level)
+		hud.notify("LEVEL %d — 1 talent point available"%hero_level)
 		ring_effect(hero.global_position,2.2,fx_teal,0.75)
 		sfx.play("memory",0.9)
 	if victim.room==-1:
 		if field_kills==field_total:
 			hud.notify("Cinderwood cleared — all field encounters defeated")
 			coins+=20;potions+=1
-		return
+		save_run();return
 	if room_counts[victim.room]<=0 and not room_done[victim.room]:
 		room_done[victim.room]=true
 		if victim.room<2:
@@ -649,6 +770,62 @@ func on_killed(victim:CryptFighter)->void:
 			crypt_complete=true;boss_return.show()
 			hud.notify("The Ashen Keeper has fallen — return to Mara")
 			write_record()
+	save_run()
+
+func read_run()->Dictionary:
+	if not FileAccess.file_exists(run_path):return {}
+	var f:=FileAccess.open(run_path,FileAccess.READ)
+	if not f:return {}
+	var raw:Variant=JSON.parse_string(f.get_as_text())
+	if raw is Dictionary and raw.get("schema",0)==1 and raw.get("class","") in RPGData.ORDER:return raw
+	return {}
+
+func save_run()->void:
+	if not run_active or test_mode or visual_mode:return
+	run_elapsed=0.0
+	var defeated:Array[int]=[]
+	for i in enemies.size():
+		if enemies[i].dead:defeated.append(i)
+	var pending:Array[Dictionary]=[]
+	for d in drops:
+		var p:Vector3=d.node.position
+		pending.append({"item":d.item,"p":[p.x,p.y,p.z]})
+	var data:Dictionary={"schema":1,"class":class_id,"talents":talents,"level":hero_level,"xp":experience,"xp_next":xp_next,"coins":coins,"potions":potions,"gear":equipment,"items":items,"defeated":defeated,"drops":pending,"spoke":spoke_to_keeper,"reward":reward_claimed}
+	var f:=FileAccess.open(run_path,FileAccess.WRITE)
+	if f:f.store_string(JSON.stringify(data));f.flush();hud.has_save=true
+
+func load_run()->void:
+	var data:=read_run()
+	if data.is_empty():return
+	choose_class(str(data["class"]))
+	hero_level=maxi(1,int(data.get("level",1)));experience=int(data.get("xp",0));xp_next=maxi(45,int(data.get("xp_next",45)))
+	coins=int(data.get("coins",0));potions=maxi(3,int(data.get("potions",3)))
+	talents=data.get("talents",{});equipment=data.get("gear",equipment)
+	items.clear()
+	for item in data.get("items",[]):
+		if item is Dictionary and items.size()<BAG_LIMIT:items.append(item)
+	spoke_to_keeper=bool(data.get("spoke",false));reward_claimed=bool(data.get("reward",false))
+	for index in data.get("defeated",[]):
+		var i:=int(index)
+		if i<0 or i>=enemies.size() or enemies[i].dead:continue
+		var e:=enemies[i]
+		e.dead=true;e.hp=0;e.collision_layer=0;e.collision_mask=0;e.hide();e.model.hide()
+		kills+=1
+		if e.room==-1:field_kills+=1
+		else:room_counts[e.room]-=1
+	for i in 3:
+		room_done[i]=room_counts[i]<=0
+		if room_done[i] and i<2:dungeon.unlock_gate(i)
+	crypt_complete=room_done[2]
+	for d in data.get("drops",[]):
+		if d is Dictionary and d.get("p",[]).size()==3 and d.get("item") is Dictionary:
+			place_loot(Vector3(float(d.p[0]),float(d.p[1]),float(d.p[2])),d.item)
+	refresh_gear();hero.hp=hero.max_hp;essence=max_essence
+	switch_zone("wilds",AshenWilds.SPAWN,false)
+	start();hud.notify("Journey restored — Emberhollow checkpoint")
+
+func _notification(what:int)->void:
+	if what==NOTIFICATION_WM_CLOSE_REQUEST and is_instance_valid(hero):save_run()
 
 func write_record()->void:
 	if test_mode or visual_mode:return
@@ -699,6 +876,7 @@ func clear_weapon_trail()->void:
 		weapon_trail.hide()
 
 func update_weapon_trail(dt:float)->void:
+	if class_id!="warden":clear_weapon_trail();return
 	if not is_instance_valid(weapon_trail):
 		var m:=Art.shader("res://shaders/swing.gdshader")
 		m.set_shader_parameter("tint",Color("#ffb866"));m.set_shader_parameter("trail",1.0)
@@ -891,38 +1069,74 @@ func spawn_projectile(p:Vector3,dir:Vector3,damage:float)->void:
 	Art.ball(n,Vector3.ZERO,Vector3(.15,.15,.30),Art.mat(Color("#f3a56b"),.35,1.1),6,12)
 	Art.cone(n,Vector3(0,0,-.23),.48,.065,.005,Art.mat(Color("#df7946"),.7,.7),7).rotation.x=PI*.5
 	projectiles.append({"node":n,"dir":dir,"life":2.3,"damage":damage})
+func spawn_friendly(p:Vector3,dir:Vector3,damage:float,pierce:bool,c:Color)->void:
+	var n:=CryptArt.pivot(self,p+dir*.45)
+	n.rotation.y=atan2(dir.x,dir.z)
+	var m:=Art.mat(c,.35,1.55)
+	if class_id=="emberweaver":
+		Art.ball(n,Vector3.ZERO,Vector3(.25,.25,.34),m,7,12)
+		Art.cone(n,Vector3(0,0,-.33),.62,.12,.006,Art.mat(c.darkened(.2),.5,1.0),8).rotation.x=PI*.5
+	else:
+		Art.beam(n,Vector3(0,0,-.70),Vector3.ZERO,.024,m,.045,6)
+		Art.cone(n,Vector3(0,0,.10),.21,.001,.09,m,6).rotation.x=PI*.5
+	projectiles.append({"node":n,"dir":dir,"life":.85,"speed":15.0,"damage":damage,"friendly":true,"pierce":pierce,"hit":[],"color":c})
+
 func update_projectiles(dt:float)->void:
 	for i in range(projectiles.size()-1,-1,-1):
 		var q:Dictionary=projectiles[i];var n:Node3D=q.node
-		n.position+=(q.dir as Vector3)*dt*8.8;q.life=float(q.life)-dt
-		if flat_dist(n.position,hero.position)<0.54:
+		var before:=n.position
+		n.position+=(q.dir as Vector3)*dt*float(q.get("speed",8.8));q.life=float(q.life)-dt
+		if q.get("friendly",false):
+			var ray:=PhysicsRayQueryParameters3D.create(before,n.position,1)
+			if not get_world_3d().direct_space_state.intersect_ray(ray).is_empty():q.life=0
+			if q.life>0:
+				for e in enemies:
+					if e.dead or not enemy_active(e) or e in q.hit:continue
+					var center:=Vector3(e.position.x,n.position.y,e.position.z)
+					if Geometry3D.get_closest_point_to_segment(center,before,n.position).distance_to(center)<(.85 if e.kind=="boss" else .61):
+						q.hit.append(e);player_hit(e,float(q.damage),before);impact(e.position,q.dir,q.color,q.pierce)
+						sfx.play("hit",.5)
+						if not q.pierce:q.life=0;break
+		elif flat_dist(n.position,hero.position)<0.54:
 			hero.receive_hit(float(q.damage),n.position);q.life=0
 		if q.life<=0 or not has_ground(n.position):
 			n.queue_free();projectiles.remove_at(i)
 		else:projectiles[i]=q
 
 func spawn_loot(p:Vector3,rare:bool)->void:
-	var n:=CryptArt.pivot(self,p)
 	var roll:=rng.randf()
-	var rarity:="rare" if rare or roll>.83 else ("uncommon" if roll>.45 else "common")
-	var c:=Color("#d2a45c") if rarity=="rare" else Color("#77b9ca") if rarity=="uncommon" else Color("#d8d3b7")
-	Art.ball(n,Vector3(0,.35,0),Vector3(.24,.49,.23),Art.mat(c,.42,.7),4,6)
-	var beam:=Art.cone(n,Vector3(0,.85,0),1.3,.025,.02,Art.mat(c,.8,.6),5);beam.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var ring:=make_ring(n,.35,c,.85);ring.position.y=.05
+	var rarity:="legendary" if rare or roll>.97 else ("rare" if roll>.75 else "uncommon" if roll>.32 else "common")
 	var bonus:=rng.randi_range(3,7)+(5 if rare else 0)+hero_level+(2 if rarity=="rare" else 0)
 	var slots:Array[String]=["weapon","head","chest","relic"]
 	var slot:=slots[0] if kills<=2 or rare else slots[floori(kills/2.0)%4]
-	var item:Dictionary={"slot":slot,"rarity":rarity,"power":0,"armor":0,"vitality":0}
+	var item:Dictionary={"slot":slot,"rarity":rarity,"power":0,"armor":0,"vitality":0,"item_level":hero_level}
 	match slot:
 		"weapon":
 			var names:=["Ash-etched Sabre","Gravewarden Edge","Hollow Iron","Vowkeeper Blade"]
-			item.name=names[rng.randi_range(0,names.size()-1)];item.icon="sword";item.power=bonus
+			item.name=names[rng.randi_range(0,names.size()-1)] if class_id=="warden" else RPGData.data(class_id).weapon
+			item.icon=RPGData.data(class_id).icon;item.power=bonus
 		"head":
 			item.name="Cinderwatch Helm";item.icon="helm";item.armor=bonus;item.vitality=bonus
 		"chest":
 			item.name="Oathforged Cuirass";item.icon="armor";item.armor=bonus+2;item.vitality=bonus*2
 		"relic":
 			item.name="Seal of the Nameless";item.icon="relic";item.power=ceili(bonus*.65);item.vitality=bonus*2
+	var affixes:Array=["crit","haste","regen","capacity","leech","skill","move"]
+	var count:=3 if rarity=="legendary" else 2 if rarity=="rare" else 1 if rarity=="uncommon" else 0
+	for j in count:
+		var key:String=affixes.pop_at(rng.randi_range(0,affixes.size()-1))
+		item[key]=rng.randi_range(1,3) if key in ["regen","leech"] else rng.randi_range(4,8)+hero_level
+	if rarity=="legendary":item.name="Everliving "+str(item.name)
+	place_loot(p,item)
+
+func place_loot(p:Vector3,item:Dictionary)->void:
+	var n:=CryptArt.pivot(self,p)
+	var rarity:String=item.get("rarity","common")
+	var c:=Color("#ef8e54") if rarity=="legendary" else Color("#d2a45c") if rarity=="rare" else Color("#77b9ca") if rarity=="uncommon" else Color("#d8d3b7")
+	Art.ball(n,Vector3(0,.35,0),Vector3(.24,.49,.23),Art.mat(c,.42,.7),4,6)
+	var beam:=Art.cone(n,Vector3(0,.85,0),1.3,.025,.02,Art.mat(c,.8,.6),5);beam.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var ring:=make_ring(n,.35,c,.85);ring.position.y=.05
+	n.visible=(p.z>60)==(zone=="wilds")
 	drops.append({"node":n,"item":item,"age":0.0})
 
 func update_drops(dt:float)->void:
@@ -934,7 +1148,7 @@ func update_drops(dt:float)->void:
 		if flat_dist(hero.position,n.position)<1.22 and items.size()<BAG_LIMIT:
 			items.append(d.item)
 			hud.notify("Recovered: "+str(d.item.name));sfx.play("memory",0.5)
-			n.queue_free();drops.remove_at(i)
+			n.queue_free();drops.remove_at(i);save_run()
 		else:drops[i]=d
 
 func update_hud()->void:
@@ -946,8 +1160,10 @@ func update_hud()->void:
 	hud.room_index=current_room
 	hud.cooldown=hero.attack_cooldown;hud.cleave_cd=cleave_cd;hud.dodge_cd=dodge_cd
 	hud.items=items;hud.equipment=equipment
-	hud.attack_power=int(hero.damage)+stat_total("power")+(hero_level-1)*3
-	hud.armor=stat_total("armor")
+	hud.attack_power=roundi(power())
+	hud.armor=roundi(hero.defense)
+	hud.class_id=class_id;hud.talents=talents;hud.signature_cd=signature_cd
+	hud.crit_chance=roundi(5+5*talent("crit")+stat_total("crit"))
 	hud.world_zone=zone
 	hud.player_map=Vector2(hero.position.x,hero.position.z)
 	hud.player_heading=Vector2(hero.facing.x,hero.facing.z)
@@ -977,6 +1193,40 @@ func update_hud()->void:
 
 func smoke_test()->void:
 	await get_tree().physics_frame
+	on_command("start");assert(state=="class_select")
+	for id in ["emberweaver","veilstrider"]:
+		choose_class(id);assert(hero.class_id==id and hero.max_hp==float(RPGData.data(id).hp))
+		assert(RPGData.can_learn(talents,hero_level,4) and not RPGData.can_learn(talents,hero_level,5))
+		hero_level=2;talents={"secondary":1};assert(RPGData.can_learn(talents,hero_level,5))
+		talents["signature"]=1;refresh_gear();state="play"
+		var ranged_target:=enemies[11]
+		var old_health:=ranged_target.hp
+		hero.position=ranged_target.position+Vector3(0,0,4.8)
+		hero.attack_direction=flat_dir(hero.position,ranged_target.position)
+		ranged_strike("slash")
+		for j in 24:update_projectiles(1.0/60.0)
+		assert(ranged_target.hp<old_health,"Ranged projectile hit "+id)
+		ranged_target.hp=300.0
+		assert(request_attack("signature",ranged_target))
+		assert(signature_cd>0 and essence<max_essence)
+		ranged_strike("signature")
+		for j in 24:update_projectiles(1.0/60.0)
+		assert(ranged_target.hp<300.0,"Signature damage "+id)
+		ranged_target.hp=ranged_target.max_hp
+		for q in projectiles:q.node.queue_free()
+		projectiles.clear()
+		hero.attack_time=0;hero.attack_cooldown=0
+		talents.clear();hero_level=1;signature_cd=0
+		state="class_select"
+	choose_class("warden");hero.position=AshenWilds.SPAWN
+	spawn_loot(hero.position,true)
+	var legendary:Dictionary=drops[-1].item
+	assert(legendary.rarity=="legendary")
+	var affix_count:=0
+	for k in ["crit","haste","regen","capacity","leech","skill","move"]:
+		if legendary.has(k):affix_count+=1
+	assert(affix_count==3,"Legendary has three unique affixes")
+	drops[-1].node.queue_free();drops.pop_back()
 	start()
 	assert(enemies.size()==11+field_total and field_total==12)
 	assert(zone=="wilds" and wilds.visible and not dungeon.visible)
@@ -1054,7 +1304,17 @@ func smoke_test()->void:
 	# Death returns to town rather than discarding the run's equipment and kills.
 	hero.invulnerable=0;hero.receive_hit(9999,hero.position+Vector3.RIGHT);assert(state=="dead")
 	respawn();assert(state=="play" and not hero.dead and reward_claimed and stat_total("power")>0 and crypt_complete)
-	print("SMOKE PASS: movement, melee, moving attack, recovery evade, cleave, resource, potion, gates, loot, equipment swap, armor, progression, boss, world exploration, dungeon travel, quest reward, town recovery and checkpoint respawn")
+	# Verify item options apply to real attributes and JSON checkpoint round trip.
+	equipment["relic"]={"name":"Affix Test","slot":"relic","crit":11,"haste":8,"capacity":12,"move":5}
+	talents={"power":1,"vitality":1};refresh_gear()
+	assert(hero.attack_speed>1.07 and max_essence==72 and hud.crit_chance==16)
+	var old_path:=run_path
+	run_path="user://cinderwood_smoke_tmp.json";test_mode=false
+	save_run();test_mode=true
+	var saved:=read_run()
+	assert(saved.get("class")=="warden" and saved.get("reward")==true and saved.get("defeated",[]).size()==kills and saved.gear.relic.crit==11)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(run_path));run_path=old_path
+	print("SMOKE PASS: checkpoint JSON, applied affixes, three class models, ranged hits, talent prerequisites, signature resource, legendary affixes, movement, melee, moving attack, recovery evade, cleave, resource, potion, gates, loot, equipment swap, armor, progression, boss, world exploration, dungeon travel, quest reward, town recovery and checkpoint respawn")
 	get_tree().quit()
 
 func capture(folder:String,name_value:String)->void:
@@ -1070,7 +1330,14 @@ func capture_test()->void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))
 	await get_tree().physics_frame
 	await capture(folder,"01-title.png")
-	start()
+	on_command("start");choose_class("emberweaver")
+	await capture(folder,"10-class-selection.png")
+	choose_class("veilstrider")
+	await capture(folder,"11-veilstrider.png")
+	choose_class("warden");start()
+	on_command("tree");hud.selected_talent=4
+	await capture(folder,"12-talent-tree.png")
+	on_command("close_tree")
 	hud.touch_mode=true
 	hero.position=Vector3(1.2,0,123.0);hud.toast_timer=0
 	await capture(folder,"06-village.png")
@@ -1098,7 +1365,7 @@ func capture_test()->void:
 	hud.touch_mode=true
 	await capture(folder,"03-tablet.png")
 	items.clear()
-	items.append({"name":"Gravewarden Edge","slot":"weapon","power":9,"rarity":"rare","icon":"sword"})
+	items.append({"name":"Everliving Gravewarden Edge","slot":"weapon","power":9,"rarity":"legendary","icon":"sword","crit":7,"haste":6,"leech":2,"item_level":3})
 	items.append({"name":"Oathforged Cuirass","slot":"chest","armor":8,"vitality":14,"rarity":"uncommon","icon":"armor"})
 	items.append({"name":"Seal of the Nameless","slot":"relic","power":4,"vitality":8,"rarity":"rare","icon":"relic"})
 	items.append({"name":"Cinderwatch Helm","slot":"head","armor":5,"vitality":4,"rarity":"common","icon":"helm"})
