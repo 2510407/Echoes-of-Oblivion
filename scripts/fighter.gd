@@ -48,6 +48,8 @@ var corpse_normal:=Vector3.RIGHT
 var ai_delay:=0.0
 var summon_timer:=0.0
 var hitstop:=0.0
+var attack_direction:=Vector3.FORWARD
+var defense:=0.0
 
 func _ready()->void:
 	name=kind.capitalize()
@@ -77,110 +79,165 @@ func _ready()->void:
 func build_model()->void:
 	var is_hero:=kind=="hero"
 	var boss:=kind=="boss"
-	var cloth_color:=Color("#254e4d") if is_hero else Color("#33383c")
+	var guard:=kind=="guard"
+	var archer:=kind=="archer"
+	var armored:=is_hero or boss or guard
+	var cloth_color:=Color("#32636a") if is_hero else (Color("#693a30") if boss else Color("#514740") if guard else Color("#4b5553"))
 	var cloth_mat:=Art.shader("res://shaders/cloth.gdshader");cloth_mat.set_shader_parameter("tint",cloth_color)
-	var cloth_dark:=Art.mat(Color("#253336") if is_hero else Color("#242a2b"))
-	var leather:=Art.mat(Color("#5c4836") if is_hero else Color("#3d3731"))
-	var leather_light:=Art.mat(Color("#897656") if is_hero else Color("#615948"))
-	var skin:=Art.mat(Color("#d0b499") if is_hero else Color("#b8b8a2"))
-	var steel:=Art.mat(Color("#7c959a") if is_hero else Color("#666b65"),0.43)
-	var iron:=Art.mat(Color("#4e6063") if is_hero else Color("#484a42"),0.55)
-	var edge:=Art.mat(Color("#b7b49b") if is_hero else Color("#827b64"),0.48)
-	var brass:=Art.mat(Color("#b49256") if is_hero else Color("#956e45"),0.48)
-	var bone:=Art.mat(Color("#b4b3a0"))
-	var abyss:=Art.mat(Color("#15191a"))
+	var cloth_dark:=Art.mat(Color("#223437") if is_hero else Color("#272826"))
+	var leather:=CharacterArt.forged(Color("#594438") if is_hero else Color("#423429"),0.0)
+	var leather_light:=CharacterArt.forged(Color("#93724d") if is_hero else Color("#69513b"),0.05)
+	var skin:=Art.mat(Color("#c0a187"))
+	var steel:=CharacterArt.forged(Color("#a1b6bf") if is_hero else Color("#8a8678"))
+	var iron:=CharacterArt.forged(Color("#50666f") if is_hero else Color("#514a40"))
+	var edge:=CharacterArt.forged(Color("#b7c5c6") if is_hero else Color("#958e70"))
+	var brass:=CharacterArt.forged(Color("#b48a4d") if is_hero else Color("#a27850"),0.5)
+	var bone:=Art.mat(Color("#c6bc9b"),0.68)
+	var bone_dark:=Art.mat(Color("#86765e"))
+	var abyss:=Art.mat(Color("#151619"))
+	var eye:=Art.mat(Color("#e1a35d") if not boss else Color("#ec6253"),0.8,1.6)
 	model=CryptArt.pivot(self)
-	if boss: model.scale=Vector3.ONE*1.55
+	if boss:model.scale=Vector3(1.62,1.62,1.62)
 	original_scale=model.scale
 	hips=CryptArt.pivot(model,Vector3(0,0.82,0))
 	chest=CryptArt.pivot(hips,Vector3(0,0.08,0))
-	# Tapered torso, layered cuirass and split coat.
-	Art.ball(hips,Vector3(0,-0.02,0),Vector3(0.42,0.24,0.27),leather,7,12)
-	if is_hero or boss or kind=="guard":
-		Art.ball(chest,Vector3(0,0.24,0),Vector3(0.54,0.53,0.31),cloth_mat,9,14)
-		Art.ball(chest,Vector3(0,0.24,-0.10),Vector3(0.50,0.43,0.24),iron,8,12)
-		Art.box(chest,Vector3(0,0.26,-0.228),Vector3(0.035,0.38,0.025),brass)
-		Art.cone(hips,Vector3(0,-0.02,0),0.29,0.28,0.23,cloth_mat,12)
-		Art.cone(hips,Vector3(0,-0.17,0),0.034,0.285,0.28,leather_light,12)
-		Art.beam(chest,Vector3(-0.22,0.41,-0.185),Vector3(0.20,0.03,-0.16),0.032,leather,0.032,4)
+	CharacterArt.formed(hips,Vector3.ZERO,[Vector4(-.13,.18,.12,0),Vector4(-.08,.23,.14,0),Vector4(.06,.21,.13,0),Vector4(.12,.16,.11,0)],leather if armored else bone)
+	if armored:
+		CharacterArt.formed(chest,Vector3.ZERO,[Vector4(-.05,.16,.12,0),Vector4(.08,.19,.145,.005),Vector4(.24,.28,.18,.015),Vector4(.37,.27,.17,.012),Vector4(.43,.17,.115,0),Vector4(.46,.10,.085,0)],cloth_mat,16)
+		var cuirass:=CharacterArt.plate(chest,Vector3(0,.26,-.145),.48 if not boss else .61,.37,.095,iron,brass)
+		CharacterArt.plate(cuirass,Vector3(0,-.04,-.09),.19,.25,.036,steel,edge)
+		for j in range(3):
+			CharacterArt.plate(chest,Vector3(0,.075-j*.055,-.145),.31+j*.015,.10,.05,iron,edge)
+		for side:float in [-1,1]:
+			CharacterArt.plate(hips,Vector3(side*.17,-.17,-.06),.22,.32,.06,iron,brass,Vector3(-.09,side*.35,side*.13))
+			Art.beam(chest,Vector3(side*.21,.39,.15),Vector3(side*.13,.09,.14),.027,leather,.024,5)
+			Art.ball(chest,Vector3(side*.19,.36,-.22),Vector3(.075,.075,.04),brass,6,10)
+		Art.beam(chest,Vector3(-.22,.43,-.18),Vector3(.17,.01,-.19),.034,leather_light,.026,5)
+		# Long split textile panels under hip armour.
+		for side:float in [-1,1]:
+			CharacterArt.formed(hips,Vector3(side*.13,-.12,.025),[Vector4(-.38,.11,.055,.015),Vector4(-.15,.14,.085,.006),Vector4(.04,.13,.09,0)],cloth_mat,10,Vector3(.08,0,side*.08))
 	else:
-		Art.beam(chest,Vector3(0,-0.05,0),Vector3(0,0.45,0),0.069,bone,0.07)
-		for j in 5:
-			Art.ball(chest,Vector3(0,0.06+float(j)*0.077,0),Vector3(0.40-absf(2-j)*0.045,0.057,0.24),bone,4,9)
-		Art.ball(chest,Vector3(0,0.36,0.02),Vector3(0.44,0.16,0.25),cloth_mat,6,12)
-	Art.cone(hips,Vector3(0,0.09,0),0.09,0.245,0.235,leather,12)
-	CryptArt.block(hips,Vector3(0,0.09,-0.247),Vector3(0.13,0.10,0.055),brass)
-	CryptArt.block(hips,Vector3(0.23,0.0,0.04),Vector3(0.16,0.22,0.17),leather)
-	# Hooded traveler; skeleton enemies use a defined brow, jaw, eye sockets.
-	head=CryptArt.pivot(chest,Vector3(0,0.47,0))
-	Art.cone(head,Vector3(0,0.012,0),0.13,0.08,0.07,skin,10)
-	if is_hero:
-		Art.ball(head,Vector3(0,0.16,0.028),Vector3(0.36,0.39,0.36),cloth_mat,10,16)
-		Art.ball(head,Vector3(0,0.13,-0.07),Vector3(0.24,0.29,0.245),skin,8,14)
-		Art.ball(head,Vector3(0,0.24,-0.12),Vector3(0.29,0.14,0.22),cloth_dark,6,12)
-		for side:float in [-1.0,1.0]:
-			Art.ball(head,Vector3(side*0.115,0.12,-0.062),Vector3(0.10,0.28,0.20),cloth_mat,6,10)
-			Art.ball(head,Vector3(side*0.048,0.15,-0.189),Vector3(0.035,0.022,0.013),abyss)
-		Art.ball(head,Vector3(0,0.105,-0.193),Vector3(0.037,0.05,0.04),skin)
-		Art.cone(chest,Vector3(0,0.415,0),0.15,0.20,0.18,cloth_mat,12)
-		cloak=CryptArt.pivot(chest,Vector3(0,0.37,0.16))
-		var capemat:=cloth_mat
-		Art.mesh(cloak,cape_mesh(),capemat)
-		Art.beam(cloak,Vector3(-0.23,-0.05,0.045),Vector3(-0.33,-0.73,0.10),0.013,brass,0.012,5)
-		Art.beam(cloak,Vector3(0.23,-0.05,0.045),Vector3(0.33,-0.73,0.10),0.013,brass,0.012,5)
-		Art.ball(chest,Vector3(0.16,0.34,-0.18),Vector3(0.085,0.085,0.035),brass,5,10)
-	else:
-		Art.ball(head,Vector3(0,0.17,0),Vector3(0.275,0.32,0.25),bone,8,12)
-		Art.ball(head,Vector3(0,0.041,-0.06),Vector3(0.195,0.115,0.18),bone,4,8)
-		for side:float in [-1.0,1.0]:
-			Art.ball(head,Vector3(side*0.061,0.158,-0.116),Vector3(0.083,0.073,0.025),abyss,4,8)
-			Art.ball(head,Vector3(side*0.059,0.158,-0.132),Vector3(0.025,0.023,0.014),Art.mat(Color("#d6824a"),0.9,0.5),4,6)
-		Art.ball(head,Vector3(0,0.113,-0.125),Vector3(0.04,0.055,0.023),abyss,4,6)
-		if boss:
-			Art.cone(head,Vector3(0,0.28,0),0.15,0.23,0.2,iron,8)
+		Art.beam(chest,Vector3(0,-.055,.025),Vector3(0,.44,.035),.047,bone_dark,.053,8)
+		for j in 6:
+			var y:=.065+float(j)*.054
+			var w:=.20-absf(2.7-j)*.025
 			for side:float in [-1,1]:
-				Art.beam(head,Vector3(side*0.13,0.29,0),Vector3(side*0.24,0.48,0.02),0.065,brass,0.0,6)
-		else:
-			Art.ball(head,Vector3(0,0.23,0.047),Vector3(0.31,0.23,0.24),cloth_dark,6,10)
-		cloak=CryptArt.pivot(chest,Vector3(0,0.35,0.14))
-		if boss or kind=="guard": Art.mesh(cloak,cape_mesh(),cloth_mat)
+				var pts:Array[Vector3]=[Vector3(side*.025,y,.065),Vector3(side*w*.72,y+.023,.065),Vector3(side*w,y-.01,-.012),Vector3(side*w*.66,y-.03,-.105),Vector3(side*.045,y-.016,-.112)]
+				CharacterArt.curve(chest,pts,.020,bone,.22)
+		Art.beam(chest,Vector3(0,.07,-.112),Vector3(0,.38,-.13),.029,bone,.022,7)
+		Art.beam(chest,Vector3(-.22,.39,.005),Vector3(.22,.39,.005),.042,bone,.032,8)
+		for side:float in [-1,1]:
+			CharacterArt.plate(chest,Vector3(side*.145,.30,.08),.17,.22,.045,bone_dark,bone)
+		# Ragged sash; visible exposed ribs distinguish light enemies.
+		Art.beam(chest,Vector3(-.2,.31,-.11),Vector3(.17,.03,-.12),.043,cloth_mat,.025,6)
+	CharacterArt.formed(hips,Vector3.ZERO,[Vector4(.043,.237,.145,0),Vector4(.10,.239,.148,0),Vector4(.12,.225,.143,0)],leather_light,16)
+	CryptArt.block(hips,Vector3(0,.085,-.16),Vector3(.13,.105,.055),brass)
+	CryptArt.block(hips,Vector3(0,.085,-.196),Vector3(.07,.057,.02),cloth_dark)
+	CryptArt.block(hips,Vector3(.24,-.025,.05),Vector3(.16,.22,.16),leather,Vector3(.12,0,.12))
 	for side:float in [-1,1]:
-		var leg:=CryptArt.pivot(hips,Vector3(side*0.125,-0.01,0))
-		var knee:=CryptArt.pivot(leg,Vector3(0,-0.36,0))
-		var foot:=CryptArt.pivot(knee,Vector3(0,-0.375,-0.04))
+		Art.ball(hips,Vector3(side*.09,.084,-.15),Vector3(.035,.035,.025),brass,4,7)
+	head=CryptArt.pivot(chest,Vector3(0,.46,0))
+	Art.cone(head,Vector3(0,.02,0),.12,.075,.066,skin if is_hero else bone,10)
+	if is_hero:
+		# Fitted hood with an angular silhouette and open face under brim.
+		CharacterArt.formed(head,Vector3(0,.15,.035),[Vector4(-.16,.09,.075,.00),Vector4(-.105,.16,.14,.00),Vector4(.025,.178,.17,.01),Vector4(.14,.147,.145,.028),Vector4(.215,.056,.077,.058),Vector4(.23,.001,.001,.09)],cloth_mat,18)
+		Art.ball(head,Vector3(0,.125,-.106),Vector3(.245,.30,.19),abyss,9,15)
+		CharacterArt.formed(head,Vector3(0,.12,-.11),[Vector4(-.12,.014,.025,-.012),Vector4(-.065,.078,.056,-.025),Vector4(.005,.097,.067,-.011),Vector4(.08,.083,.072,.009),Vector4(.125,.045,.04,.022)],skin,12)
+		Art.ball(head,Vector3(0,.24,-.175),Vector3(.31,.13,.14),cloth_dark,7,14)
+		for side:float in [-1,1]:
+			var rim:Array[Vector3]=[Vector3(0,.30,-.16),Vector3(side*.115,.265,-.17),Vector3(side*.14,.15,-.16),Vector3(side*.105,.028,-.125)]
+			CharacterArt.curve(head,rim,.024,cloth_mat,.20)
+			Art.beam(head,Vector3(side*.044,.165,-.187),Vector3(side*.085,.17,-.18),.011,leather,.009,5)
+			Art.ball(head,Vector3(side*.051,.143,-.177),Vector3(.035,.018,.018),abyss,5,8)
+		Art.ball(head,Vector3(0,.10,-.188),Vector3(.04,.055,.039),skin,5,8)
+		Art.ball(head,Vector3(0,.025,-.16),Vector3(.093,.023,.05),leather,5,9)
+		CharacterArt.formed(chest,Vector3(0,.42,0),[Vector4(-.075,.21,.16,0),Vector4(0,.19,.145,0),Vector4(.08,.10,.10,0)],cloth_mat,16)
+	else:
+		# A hollow brow, angular jaws, separate teeth and visible cheek bones.
+		CharacterArt.formed(head,Vector3(0,.14,.018),[Vector4(-.09,.078,.078,-.025),Vector4(-.035,.13,.115,0),Vector4(.065,.14,.14,.012),Vector4(.145,.103,.12,.018),Vector4(.17,.035,.05,.012),Vector4(.174,.001,.001,.012)],bone,16)
+		Art.ball(head,Vector3(0,.049,-.08),Vector3(.17,.09,.15),bone_dark,6,10)
+		for side:float in [-1,1]:
+			Art.ball(head,Vector3(side*.059,.153,-.118),Vector3(.095,.092,.058),abyss,7,12)
+			Art.beam(head,Vector3(side*.013,.198,-.138),Vector3(side*.114,.211,-.101),.025,bone,.018,7)
+			Art.ball(head,Vector3(side*.060,.15,-.153),Vector3(.036,.025,.02),eye,5,8)
+			Art.beam(head,Vector3(side*.11,.118,-.10),Vector3(side*.08,.063,-.13),.029,bone,.017,7)
+			Art.beam(head,Vector3(side*.10,.065,-.055),Vector3(side*.063,-.006,-.107),.023,bone,.015)
+		Art.ball(head,Vector3(0,.095,-.132),Vector3(.056,.068,.031),abyss,5,9)
+		for i in 6:
+			var x:float=(i-2.5)*.022
+			CryptArt.block(head,Vector3(x,.040,-.157),Vector3(.019,.039,.022),bone)
+			CryptArt.block(head,Vector3(x,.005,-.139),Vector3(.018,.026,.021),bone)
+		if boss or guard:
+			CharacterArt.formed(head,Vector3(0,.2,.022),[Vector4(-.035,.154,.153,0),Vector4(.02,.169,.15,0),Vector4(.12,.137,.13,.025),Vector4(.17,.048,.055,.015)],iron,12)
+			for side:float in [-1,1]:
+				CharacterArt.plate(head,Vector3(side*.13,.106,-.03),.12,.20,.05,iron,brass,Vector3(0,side*.75,0))
+				if boss:
+					var horn:Array[Vector3]=[Vector3(side*.14,.24,0),Vector3(side*.23,.30,.015),Vector3(side*.29,.43,.03),Vector3(side*.26,.54,.04)]
+					CharacterArt.curve(head,horn,.063,brass,.97,9)
+			if boss:CharacterArt.plate(head,Vector3(0,.26,-.148),.12,.19,.06,brass,edge)
+		elif archer:
+			CharacterArt.formed(head,Vector3(0,.2,.06),[Vector4(-.09,.16,.14,0),Vector4(.06,.17,.15,0),Vector4(.17,.115,.10,.07),Vector4(.20,.002,.002,.05)],cloth_mat,16)
+	cloak=CryptArt.pivot(chest,Vector3(0,.37,.16))
+	if is_hero or boss or guard or archer:
+		Art.mesh(cloak,cape_mesh(),cloth_mat)
+		for side:float in [-1,1]:
+			var trim_pts:Array[Vector3]=[Vector3(side*.23,-.025,.1),Vector3(side*.25,-.27,.15),Vector3(side*.3,-.51,.19),Vector3(side*.32,-.76,.22)]
+			CharacterArt.curve(cloak,trim_pts,.011,brass if armored else leather_light,.12)
+	for side:float in [-1,1]:
+		var leg:=CryptArt.pivot(hips,Vector3(side*.125,-.01,0))
+		var knee:=CryptArt.pivot(leg,Vector3(0,-.36,0))
+		var foot:=CryptArt.pivot(knee,Vector3(0,-.375,-.04))
 		legs.append(leg);knees.append(knee);feet.append(foot)
-		var leg_mat:=leather if is_hero or boss or kind=="guard" else bone
-		Art.cone(leg,Vector3(0,-0.175,0),0.34,0.083,0.106,leg_mat,10)
-		Art.ball(knee,Vector3(0,0,-0.018),Vector3(0.18,0.18,0.18),iron if is_hero or boss else bone,6,10)
-		Art.cone(knee,Vector3(0,-0.17,0),0.33,0.075,0.085,leg_mat,10)
-		Art.cone(knee,Vector3(0,-0.21,0),0.05,0.10,0.10,leather_light,10)
-		# Flat boot contact at exactly y=0.0 in the neutral pose.
-		CryptArt.block(foot,Vector3(0,-0.035,-0.015),Vector3(0.19,0.08,0.30),cloth_dark)
-		Art.ball(foot,Vector3(0,0.017,-0.038),Vector3(0.18,0.12,0.29),leather,7,12)
-		var arm:=CryptArt.pivot(chest,Vector3(side*0.27,0.36,0))
-		var elbow:=CryptArt.pivot(arm,Vector3(0,-0.265,0))
+		if armored:
+			CharacterArt.formed(leg,Vector3.ZERO,[Vector4(-.35,.064,.065,0),Vector4(-.24,.081,.084,.01),Vector4(-.09,.11,.103,0),Vector4(.00,.106,.10,0)],leather)
+			CharacterArt.plate(leg,Vector3(0,-.17,-.07),.17,.25,.055,iron,edge)
+			CharacterArt.plate(knee,Vector3(0,-.005,-.082),.19,.18,.065,steel,brass)
+			CharacterArt.formed(knee,Vector3.ZERO,[Vector4(-.35,.078,.079,0),Vector4(-.25,.09,.087,0),Vector4(-.07,.077,.083,0)],leather,12)
+			CharacterArt.plate(knee,Vector3(0,-.19,-.072),.16,.27,.055,iron,edge)
+		else:
+			Art.beam(leg,Vector3(0,-.03,0),Vector3(0,-.34,0),.048,bone,.049,9)
+			Art.ball(knee,Vector3(0,0,0),Vector3(.13,.14,.13),bone,6,10)
+			for i in [-1,1]:Art.beam(knee,Vector3(i*.029,-.04,0),Vector3(i*.021,-.32,0),.026,bone,.025,7)
+			Art.cone(knee,Vector3(0,-.24,0),.075,.078,.071,cloth_mat,10)
+		CryptArt.block(foot,Vector3(0,-.035,-.015),Vector3(.19,.08,.30),cloth_dark)
+		CharacterArt.formed(foot,Vector3(0,.01,-.036),[Vector4(-.04,.095,.145,-.02),Vector4(.015,.092,.143,-.02),Vector4(.07,.068,.106,.012)],leather if armored else bone,12)
+		if armored:CharacterArt.plate(foot,Vector3(0,.022,-.128),.17,.09,.045,iron,edge,Vector3(-.45,0,0))
+		var arm:=CryptArt.pivot(chest,Vector3(side*.275,.36,0))
+		var elbow:=CryptArt.pivot(arm,Vector3(0,-.265,0))
 		arms.append(arm);elbows.append(elbow)
-		Art.ball(arm,Vector3(0,-0.055,0),Vector3(0.235,0.20,0.25),cloth_mat if is_hero else iron,6,12)
-		if is_hero or boss or kind=="guard":
-			Art.ball(arm,Vector3(side*0.025,-0.025,-0.01),Vector3(0.265,0.15,0.26),iron,7,12)
-			Art.box(arm,Vector3(side*0.055,-0.055,-0.135),Vector3(0.09,0.09,0.038),edge)
-		Art.cone(arm,Vector3(0,-0.16,0),0.24,0.064,0.082,leather if is_hero else bone,9)
-		Art.ball(elbow,Vector3(0,0,0),Vector3(0.14,0.14,0.14),leather if is_hero else bone,5,9)
-		Art.cone(elbow,Vector3(0,-0.11,0),0.23,0.066,0.075,leather if is_hero or boss else bone,9)
-		Art.cone(elbow,Vector3(0,-0.19,0),0.10,0.085,0.09,iron,9)
-		Art.ball(elbow,Vector3(0,-0.25,0),Vector3(0.12,0.14,0.12),leather if is_hero else bone,5,10)
+		Art.ball(arm,Vector3(0,-.035,0),Vector3(.21,.20,.22),cloth_mat if armored else bone,8,14)
+		if armored:
+			for j in 3:
+				CharacterArt.plate(arm,Vector3(side*.045,-.015-j*.059,-.079),.28-j*.035,.15,.085,iron,brass,Vector3(.12,side*.36,side*.14))
+			if boss:Art.beam(arm,Vector3(side*.07,.05,0),Vector3(side*.24,.20,0),.07,steel,0.002,6)
+		Art.cone(arm,Vector3(0,-.16,0),.23,.06,.079,leather if armored else bone,10)
+		Art.ball(elbow,Vector3(0,0,0),Vector3(.13,.13,.13),leather if armored else bone,5,10)
+		if armored:
+			CharacterArt.formed(elbow,Vector3.ZERO,[Vector4(-.23,.067,.073,0),Vector4(-.12,.085,.083,0),Vector4(-.02,.065,.065,0)],leather,10)
+			CharacterArt.plate(elbow,Vector3(0,-.13,-.067),.16,.21,.055,iron,brass)
+		else:
+			for i in [-1,1]:Art.beam(elbow,Vector3(i*.024,-.018,0),Vector3(i*.019,-.20,0),.023,bone,.022,7)
+		Art.ball(elbow,Vector3(0,-.245,0),Vector3(.125,.15,.12),leather if armored else bone,6,12)
+		for j in 3:Art.ball(elbow,Vector3(-.037+j*.037,-.263,-.047),Vector3(.038,.065,.043),iron if armored else bone,4,8)
 		if side>0:
-			blade=CryptArt.pivot(elbow,Vector3(0,-0.25,-0.035))
+			blade=CryptArt.pivot(elbow,Vector3(0,-.25,-.035))
 			blade.rotation.x=-PI/2.0
-			var l:=0.95 if is_hero or boss else 0.74
-			Art.cone(blade,Vector3(0,0.015,0),0.20,0.041,0.041,leather)
-			CryptArt.block(blade,Vector3(0,0.14,0),Vector3(0.31,0.075,0.095),brass if is_hero else iron)
-			Art.ball(blade,Vector3(0,-0.10,0),Vector3(0.105,0.10,0.10),brass,5,8)
-			var b:=Art.cone(blade,Vector3(0,0.16+l*0.44,0),l*0.88,0.082,0.066,steel,4)
-			b.scale.z=0.33
-			var tip:=Art.cone(blade,Vector3(0,0.16+l*0.95,0),l*0.22,0.066,0.0,steel,4);tip.scale.z=0.33
-			Art.box(blade,Vector3(0,0.16+l*0.44,-0.03),Vector3(0.018,l*0.69,0.014),iron)
-	# One shadow-disc serves a grounded silhouette even on low-end web renderers.
+			if archer:
+				# Rune staff: held by its centre and cast from the glowing head.
+				Art.beam(blade,Vector3(0,-.45,0),Vector3(0,.66,0),.041,leather,.045,8)
+				for k in 4:Art.cone(blade,Vector3(0,.40+k*.05,0),.026,.053,.053,brass,8)
+				var p:Array[Vector3]=[Vector3(-.06,.65,0),Vector3(-.17,.79,0),Vector3(-.09,.94,0),Vector3(0,1.0,0),Vector3(.09,.94,0),Vector3(.17,.79,0),Vector3(.06,.65,0)]
+				CharacterArt.curve(blade,p,.037,iron,.05,7)
+				Art.ball(blade,Vector3(0,.83,0),Vector3(.13,.19,.13),eye,5,8)
+			else:CharacterArt.sword(blade,1.04 if is_hero else 1.28 if boss else .78,steel,edge,brass,leather,boss)
+		elif guard or boss:
+			var shield:=CryptArt.pivot(elbow,Vector3(-.06,-.115,-.10));shield.rotation.y=.25
+			CharacterArt.plate(shield,Vector3.ZERO,.42 if guard else .46,.60,.15,iron,brass)
+			CharacterArt.plate(shield,Vector3(0,.02,-.115),.16,.36,.055,steel,edge)
+			for x:float in [-.13,.13]:Art.ball(shield,Vector3(x,.18,-.09),Vector3(.065,.065,.06),brass,5,8)
+	var rig:Array[Node3D]=[model,hips,chest,head,cloak,blade]
+	rig.append_array(arms);rig.append_array(elbows);rig.append_array(legs);rig.append_array(knees);rig.append_array(feet)
+	CharacterArt.batch_rig(model,rig)
 
 func cape_mesh()->ArrayMesh:
 	var v:=PackedVector3Array();var uv:=PackedVector2Array()
@@ -190,7 +247,7 @@ func cape_mesh()->ArrayMesh:
 		for i in 7:
 			var u:=float(i)/6.0
 			var x:=(u-0.5)*(0.47+0.18*f)
-			pts.append(Vector3(x,-f*0.77,0.10+0.12*f+cos(u*TAU*2)*0.035*f))
+			pts.append(Vector3(x,-f*(0.82-0.06*cos(u*TAU*2)),0.10+0.12*f+cos(u*TAU*2)*0.052*f))
 	for j in 6:
 		for i in 6:
 			for k:int in [j*7+i,j*7+i+1,(j+1)*7+i,j*7+i+1,(j+1)*7+i+1,(j+1)*7+i]:
@@ -201,7 +258,8 @@ func attack(style:="slash",direction:=Vector3.ZERO)->bool:
 	if dead or not enabled or attack_cooldown>0 or dodge_time>0: return false
 	if direction.length_squared()>0.05:facing=direction.normalized()
 	attack_style=style
-	attack_total=0.52 if style=="slash" else (0.66 if style=="cleave" else 0.9)
+	attack_direction=facing
+	attack_total=0.46 if style=="slash" else (0.66 if style=="cleave" else 0.9)
 	if kind=="boss": attack_total=0.98
 	attack_time=attack_total
 	attack_cooldown=attack_total+0.05
@@ -210,12 +268,14 @@ func attack(style:="slash",direction:=Vector3.ZERO)->bool:
 	return true
 
 func dodge(dir:Vector3)->bool:
-	if dead or dodge_time>0 or attack_time>0:return false
+	if dead or dodge_time>0 or (attack_time>0 and not strike_done):return false
+	attack_time=0;strike_done=true;attack_cooldown=minf(attack_cooldown,.13)
 	if dir.length_squared()>0.03:facing=dir.normalized()
 	dodge_time=0.31;invulnerable=0.39;return true
 
 func receive_hit(amount:float,source:Vector3)->bool:
 	if dead or invulnerable>0:return false
+	amount=amount*(100.0/(100.0+defense*5.0))
 	hp=maxf(0,hp-amount)
 	hurt_time=0.19
 	if kind=="hero":invulnerable=0.25
@@ -235,6 +295,9 @@ func step(dt:float)->void:
 		model.position.y=lerpf(model.position.y,0.22,dt*8)
 		return
 	if not enabled: return
+	if hitstop>0:
+		hitstop=maxf(0.0,hitstop-dt)
+		return
 	attack_cooldown=maxf(0,attack_cooldown-dt)
 	hurt_time=maxf(0,hurt_time-dt)
 	invulnerable=maxf(0,invulnerable-dt)
@@ -245,10 +308,17 @@ func step(dt:float)->void:
 		strike_done=true
 		struck.emit(self,attack_style)
 	var move_dir:=desired_move
-	if attack_time>0:move_dir=Vector3.ZERO
+	if attack_time>0:
+		if kind=="hero":
+			var progress:=1.0-attack_time/attack_total
+			var speed_factor:=0.38 if attack_style=="slash" else 0.15
+			if progress>0.46:speed_factor=lerpf(speed_factor,1.0,smoothstep(0.46,0.94,progress))
+			move_dir*=speed_factor
+			facing=attack_direction
+		else:move_dir=Vector3.ZERO
 	if dodge_time>0:
 		move_dir=facing*2.55
-	elif move_dir.length_squared()>0.012:
+	elif attack_time<=0 and move_dir.length_squared()>0.012:
 		facing=move_dir.normalized()
 	velocity.x=move_toward(velocity.x,move_dir.x*speed,dt*44)
 	velocity.z=move_toward(velocity.z,move_dir.z*speed,dt*44)
@@ -289,6 +359,16 @@ func animate(dt:float,s:float)->void:
 		elbows[1].rotation.x=-0.68+0.38*swing
 		arms[0].rotation.x=-0.54
 		hips.position.y-=0.035*sin(t*PI)
+		if attack_style=="cleave" or attack_style=="slam":
+			chest.rotation.x=-0.21*sin(t*PI)
+			arms[1].rotation.x=lerpf(-2.55,-0.35,swing)
+			arms[1].rotation.z=-0.45-0.65*sin(swing*PI)
+			arms[0].rotation.x=-1.15+0.6*swing
+		elif attack_style=="shot":
+			chest.rotation.y=-0.28
+			arms[1].rotation=Vector3(-1.72+0.8*swing,0.0,-0.26)
+			elbows[1].rotation.x=-0.6
+		if blade:blade.rotation.x=-PI/2.0+sin(swing*PI)*0.35
 	else: chest.rotation.y=lerpf(chest.rotation.y,0.0,dt*13)
 	if dodge_time>0:
 		chest.rotation.x=-0.55

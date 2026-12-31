@@ -1,7 +1,8 @@
 extends Node3D
 
-const VERSION:="0.3.0"
-const STARTER:={"name":"Wanderer's Blade","bonus":0,"rarity":"common"}
+const VERSION:="0.4.0"
+const STARTER:={"name":"Wanderer's Blade","slot":"weapon","power":0,"armor":0,"vitality":0,"rarity":"common","icon":"sword"}
+const BAG_LIMIT:=20
 var dungeon:AshenDungeon
 var hero:CryptFighter
 var enemies:Array[CryptFighter]=[]
@@ -26,7 +27,10 @@ var cleave_cd:=0.0
 var dodge_cd:=0.0
 var kills:=0
 var items:Array[Dictionary]=[]
-var equipment:Dictionary=STARTER.duplicate()
+var equipment:Dictionary={"weapon":STARTER.duplicate()}
+var portrait_view:SubViewport
+var portrait_model:Node3D
+var attack_buffer:=0.0
 var move_point:=Vector3.ZERO
 var click_moving:=false
 var click_target:CryptFighter
@@ -55,7 +59,7 @@ func _ready()->void:
 	add_child(dungeon)
 	camera=Camera3D.new()
 	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
-	camera.size=12.8
+	camera.size=11.8
 	camera.near=0.1;camera.far=70
 	add_child(camera);camera.current=true
 	sfx=GameSFX.new();add_child(sfx)
@@ -65,6 +69,7 @@ func _ready()->void:
 	player_torch.light_color=Color("#bfd4ca");player_torch.light_energy=0.39;player_torch.omni_range=4.8
 	add_child(player_torch)
 	spawn_game()
+	call_deferred("setup_portrait")
 	state="title"
 	hud.mode=state
 	camera_focus=hero.global_position
@@ -79,7 +84,7 @@ func setup_lighting()->void:
 	e.background_color=Color("#17282c")
 	e.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color=Color("#a0b3b3")
-	e.ambient_light_energy=0.53
+	e.ambient_light_energy=0.58
 	e.tonemap_mode=Environment.TONE_MAPPER_FILMIC
 	e.tonemap_exposure=0.92
 	e.fog_enabled=true
@@ -136,28 +141,91 @@ func start()->void:
 			music.volume_db=-22.0;add_child(music);music.play()
 		sfx.play("memory",0.6)
 
+func stat_total(stat:String)->int:
+	var result:=0
+	for item:Dictionary in equipment.values():result+=int(item.get(stat,0))
+	return result
+
+func refresh_gear()->void:
+	var previous:=hero.max_hp
+	hero.max_hp=100.0+(hero_level-1)*14.0+stat_total("vitality")
+	hero.hp=clampf(hero.hp+maxf(0,hero.max_hp-previous),1,hero.max_hp)
+	hero.defense=float(stat_total("armor"))
+	update_hud()
+
+func equip_item(i:int)->void:
+	if i<0 or i>=items.size():return
+	var item:Dictionary=items[i]
+	var slot:String=item.get("slot","weapon")
+	if slot not in ["weapon","head","chest","relic"]:return
+	items.remove_at(i)
+	if equipment.has(slot):items.insert(i,equipment[slot])
+	equipment[slot]=item
+	hud.selected_index=-1
+	hud.selected_slot=slot
+	hud.notify("Equipped "+str(item["name"]))
+	refresh_gear()
+
+func unequip_item(slot:String)->void:
+	if not equipment.has(slot) or items.size()>=BAG_LIMIT:return
+	if slot=="weapon":return
+	items.append(equipment[slot]);equipment.erase(slot)
+	hud.selected_slot="";hud.selected_index=items.size()-1
+	refresh_gear()
+
+func setup_portrait()->void:
+	if not is_instance_valid(hero):return
+	await get_tree().process_frame
+	portrait_view=SubViewport.new()
+	portrait_view.size=Vector2i(330,430)
+	portrait_view.own_world_3d=true
+	portrait_view.transparent_bg=true
+	portrait_view.render_target_update_mode=SubViewport.UPDATE_DISABLED
+	portrait_view.msaa_3d=Viewport.MSAA_2X
+	add_child(portrait_view)
+	var world:=Node3D.new();portrait_view.add_child(world)
+	var env:=Environment.new()
+	env.background_mode=Environment.BG_COLOR;env.background_color=Color("#181715")
+	env.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color=Color("#c8c0aa");env.ambient_light_energy=.85
+	var we:=WorldEnvironment.new();we.environment=env;world.add_child(we)
+	portrait_model=hero.model.duplicate() as Node3D
+	portrait_model.position=Vector3.ZERO
+	portrait_model.rotation=Vector3.ZERO
+	world.add_child(portrait_model)
+	var light:=DirectionalLight3D.new();light.light_color=Color("#e8c9a0");light.light_energy=1.4
+	light.rotation_degrees=Vector3(-35,-140,0);world.add_child(light)
+	var rim:=DirectionalLight3D.new();rim.light_color=Color("#7eafb9");rim.light_energy=.9
+	rim.rotation_degrees=Vector3(-25,45,0);world.add_child(rim)
+	var cam:=Camera3D.new();cam.projection=Camera3D.PROJECTION_ORTHOGONAL;cam.size=2.35
+	world.add_child(cam);cam.position=Vector3(2.0,1.35,-4.4);cam.look_at(Vector3(0,.93,0));cam.current=true
+	hud.portrait=portrait_view.get_texture()
+
 func on_command(action:String)->void:
 	match action:
 		"start":start()
 		"restart":get_tree().reload_current_scene()
 		"inventory":
 			hud.inventory_open=not hud.inventory_open
-			click_moving=false;click_target=null
-		"close_inventory":hud.inventory_open=false
-		"slash":request_attack("slash")
+			hud.selected_index=-1;hud.selected_slot="weapon"
+			click_moving=false;click_target=null;attack_buffer=0
+			hud.clear_controls()
+			if hud.inventory_open and is_instance_valid(portrait_view):portrait_view.render_target_update_mode=SubViewport.UPDATE_ONCE
+		"close_inventory":
+			hud.inventory_open=false;hud.clear_controls()
+		"slash":
+			if not request_attack("slash"):attack_buffer=.18
 		"cleave":request_attack("cleave")
 		"dodge":request_dodge()
 		"potion":drink_potion()
+		"equip_selected":equip_item(hud.selected_index)
+		"unequip_selected":unequip_item(hud.selected_slot)
 		_:
-			if action.begins_with("equip_"):
-				var i:=action.trim_prefix("equip_").to_int()
-				if i>=0 and i<items.size():
-					var item:Dictionary=items[i]
-					items.remove_at(i)
-					if equipment.get("bonus",0)>0:items.append(equipment)
-					equipment=item
-					hud.notify("Equipped "+str(item["name"]))
-					update_hud()
+			if action.begins_with("item_"):
+				hud.selected_index=action.trim_prefix("item_").to_int();hud.selected_slot=""
+			elif action.begins_with("slot_"):
+				hud.selected_slot=action.trim_prefix("slot_");hud.selected_index=-1
+			elif action.begins_with("equip_"):equip_item(action.trim_prefix("equip_").to_int())
 
 func _unhandled_input(event:InputEvent)->void:
 	if state=="title":
@@ -171,7 +239,7 @@ func _unhandled_input(event:InputEvent)->void:
 			KEY_SHIFT:request_dodge()
 			KEY_R:drink_potion()
 			KEY_I: on_command("inventory")
-			KEY_ESCAPE:hud.inventory_open=false
+			KEY_ESCAPE: on_command("close_inventory")
 	if hud.inventory_open:return
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index==MOUSE_BUTTON_RIGHT:
@@ -228,7 +296,8 @@ func request_attack(style:String,explicit:CryptFighter=null)->bool:
 	var dir:=hero.facing
 	if is_instance_valid(target):dir=flat_dir(hero.global_position,target.global_position)
 	if not hero.attack(style,dir):return false
-	click_moving=false;click_target=null
+	click_moving=false
+	if not is_instance_valid(explicit):click_target=null
 	if style=="cleave":essence-=18;cleave_cd=2.2
 	return true
 
@@ -305,6 +374,9 @@ func _physics_process(dt:float)->void:
 		essence=minf(max_essence,essence+dt*7)
 		if not hud.inventory_open:
 			update_movement()
+			if hud.attack_held or Input.is_physical_key_pressed(KEY_SPACE) or attack_buffer>0:
+				if request_attack("slash"):attack_buffer=0.0
+			attack_buffer=maxf(0.0,attack_buffer-dt)
 			hero.step(dt)
 			for e in enemies:
 				update_ai(e,dt);e.step(dt)
@@ -336,7 +408,7 @@ func snap_camera()->void:
 func on_strike(attacker:CryptFighter,style:String)->void:
 	if state!="play":return
 	if attacker==hero:
-		var power:=hero.damage+float(equipment.get("bonus",0))+(hero_level-1)*3.0
+		var power:=hero.damage+float(stat_total("power"))+(hero_level-1)*3.0
 		var radius:=3.2 if style=="cleave" else 2.3
 		var threshold:float=-0.55 if style=="cleave" else 0.12
 		slash_effect(attacker.global_position,attacker.facing,radius,style=="cleave")
@@ -347,9 +419,12 @@ func on_strike(attacker:CryptFighter,style:String)->void:
 			var dir:=flat_dir(hero.global_position,e.global_position)
 			if flat_dist(hero.global_position,e.global_position)<=radius+0.15 and dir.dot(hero.facing)>=threshold:
 				var amount:=roundf(power*(1.65 if style=="cleave" else 1.0)*rng.randf_range(0.92,1.09))
-				e.receive_hit(amount,hero.global_position);hit=true
+				if e.receive_hit(amount,hero.global_position):
+					hit=true
+					impact(e.global_position,dir,Color("#f9d4a2"),style=="cleave")
 		if hit:
-			screen_shake=0.26 if style=="cleave" else 0.12
+			screen_shake=0.42 if style=="cleave" else 0.19
+			hero.hitstop=.042 if style=="cleave" else .024
 			sfx.play("hit",0.8)
 	elif not hero.dead and attacker.room==current_room:
 		if style=="shot":spawn_projectile(attacker.global_position+Vector3.UP*1.0,flat_dir(attacker.global_position,hero.global_position),attacker.damage)
@@ -376,7 +451,7 @@ func on_killed(victim:CryptFighter)->void:
 	if kills%4==0:potions+=1
 	while experience>=xp_next:
 		experience-=xp_next;hero_level+=1;xp_next+=30
-		hero.max_hp+=14;hero.hp=minf(hero.max_hp,hero.hp+29)
+		refresh_gear();hero.hp=minf(hero.max_hp,hero.hp+15)
 		hud.notify("LEVEL %d — vitality and strike power increased"%hero_level)
 		ring_effect(hero.global_position,2.2,fx_teal,0.75)
 		sfx.play("memory",0.9)
@@ -429,24 +504,73 @@ func telegraph(p:Vector3,r:float,duration:float)->void:
 	n.position=p+Vector3.UP*0.065
 	effects.append({"node":n,"life":duration,"max":duration,"kind":"warning","base":n.scale})
 
-func slash_effect(p:Vector3,dir:Vector3,r:float,wide:bool,c:Color=Color("#f3b474"))->void:
-	var v:=PackedVector3Array();var cols:=PackedColorArray()
-	var span:=2.6 if wide else 1.85
+func slash_effect(p:Vector3,dir:Vector3,r:float,wide:bool,c:Color=Color("#f4d0a2"))->void:
+	# Tapered, twisted sword ribbon with separate luminous cutting edge.
+	var span:=3.5 if wide else 2.05
 	var center:=atan2(dir.x,dir.z)
-	for i in 24:
-		var a:=center-span*0.5+span*i/24.0
-		var b:=center-span*0.5+span*(i+1)/24.0
-		var width:=0.37*sin(PI*(i+0.5)/24.0)+0.03
-		var outer:=r*0.75
-		var inner:=outer-width
-		for q:Vector3 in [Vector3(sin(a)*inner,0,cos(a)*inner),Vector3(sin(a)*outer,0,cos(a)*outer),Vector3(sin(b)*outer,0,cos(b)*outer),Vector3(sin(a)*inner,0,cos(a)*inner),Vector3(sin(b)*outer,0,cos(b)*outer),Vector3(sin(b)*inner,0,cos(b)*inner)]:
-			v.append(q);cols.append(c)
-	var mat:=Art.mat(c,0.8,0.72)
-	mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;mat.cull_mode=BaseMaterial3D.CULL_DISABLED
-	var m:=Art.mesh(self,Art.mesh_from_triangles(v,cols),mat,p+Vector3.UP*0.84)
-	m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	effects.append({"node":m,"life":0.27,"max":0.27,"kind":"slash","base":Vector3.ONE})
-	if wide:ring_effect(p,r,fx_gold,0.50)
+	var count:=36
+	for layer in 2:
+		var v:=PackedVector3Array();var uv:=PackedVector2Array()
+		for i in count:
+			var u0:=float(i)/count;var u1:=float(i+1)/count
+			var verts:Array[Vector3]=[]
+			for u:float in [u0,u1]:
+				var a:=center-span*.5+span*u
+				var wave:=sin(PI*u)
+				var outer:=r*(.84+.12*wave)
+				var width:float=(.55 if wide else .37)*wave+.04
+				if layer==1:width*=.20
+				var y:=.69+wave*(.58 if wide else .36)+.20*(u-.5)
+				for j in 2:
+					var radial:=outer-width*(1-j)
+					verts.append(Vector3(sin(a)*radial,y+(j-.5)*.10,cos(a)*radial))
+			for k:int in [0,1,3,0,3,2]:
+				v.append(verts[k]);uv.append(Vector2(u0 if k<2 else u1,float(k%2)))
+		var mat:=Art.shader("res://shaders/swing.gdshader")
+		mat.set_shader_parameter("tint",c if layer==0 else c.lightened(.42))
+		mat.set_shader_parameter("progress",.36)
+		var m:=Art.mesh(self,Art.mesh_from_triangles(v,PackedColorArray(),uv),mat,p)
+		m.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var duration:=.30 if wide else .22
+		effects.append({"node":m,"life":duration,"max":duration,"kind":"slash","base":Vector3.ONE})
+	burst(p+dir*r*.67+Vector3.UP*.85,dir,c,15 if wide else 7,wide)
+	if wide:
+		ring_effect(p,r,c,.40)
+		burst(p+Vector3.UP*.11,Vector3.UP,Color("#86735b"),20,true)
+
+func burst(p:Vector3,dir:Vector3,c:Color,count:int,big:=false)->void:
+	var particle:=CPUParticles3D.new()
+	particle.position=p
+	particle.amount=count
+	particle.lifetime=.48 if big else .31
+	particle.one_shot=true
+	particle.explosiveness=1.0
+	particle.direction=dir.normalized()+Vector3.UP*.35
+	particle.spread=72.0 if big else 48.0
+	particle.gravity=Vector3(0,-6.5,0)
+	particle.initial_velocity_min=2.3 if big else 2.0
+	particle.initial_velocity_max=6.2 if big else 4.5
+	particle.scale_amount_min=.55;particle.scale_amount_max=1.35
+	var curve:=Curve.new();curve.add_point(Vector2(0,1));curve.add_point(Vector2(.35,.8));curve.add_point(Vector2(1,0))
+	particle.scale_amount_curve=curve
+	var mesh:=BoxMesh.new();mesh.size=Vector3(.045,.045,.16) if not big else Vector3(.062,.062,.19)
+	particle.mesh=mesh
+	var mat:=Art.mat(c,0.9,.75)
+	mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	particle.material_override=mat
+	particle.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(particle);particle.emitting=true
+	var timer:=get_tree().create_timer(particle.lifetime+.12)
+	timer.timeout.connect(particle.queue_free)
+
+func impact(p:Vector3,dir:Vector3,c:Color,heavy:bool)->void:
+	burst(p+Vector3.UP*.95,dir,c,20 if heavy else 11,heavy)
+	var mat:=Art.mat(c.lightened(.32),.8,.6)
+	mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	var flash:=Art.ball(self,p+Vector3.UP*.89,Vector3(.33,.24,.33) if heavy else Vector3(.19,.14,.19),mat,4,8)
+	flash.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	effects.append({"node":flash,"life":.12,"max":.12,"kind":"flash","base":flash.scale})
 
 func damage_text(p:Vector3,txt:String,c:Color)->void:
 	var l:=Label3D.new();l.text=txt;l.font_size=42;l.pixel_size=0.0032;l.modulate=c
@@ -463,6 +587,11 @@ func update_effects(dt:float)->void:
 			effects.remove_at(i);continue
 		var fraction:float=e.life/e.max
 		match str(e.kind):
+			"slash":
+				var mat:ShaderMaterial=(n as MeshInstance3D).material_override
+				mat.set_shader_parameter("fade",pow(fraction,.65))
+				mat.set_shader_parameter("progress",1.0-fraction+.36)
+				n.scale=Vector3.ONE*(1.0+(1.0-fraction)*.12)
 			"number":
 				n.position.y+=dt*0.73
 				(n as Label3D).modulate.a=minf(1.0,fraction*2.5)
@@ -475,7 +604,10 @@ func update_effects(dt:float)->void:
 		effects[i]=e
 
 func spawn_projectile(p:Vector3,dir:Vector3,damage:float)->void:
-	var n:=Art.ball(self,p,Vector3(0.15,0.15,0.27),Art.mat(Color("#f3a56b"),0.35,1.1),5,8)
+	var n:=CryptArt.pivot(self,p)
+	n.rotation.y=atan2(dir.x,dir.z)
+	Art.ball(n,Vector3.ZERO,Vector3(.15,.15,.30),Art.mat(Color("#f3a56b"),.35,1.1),6,12)
+	Art.cone(n,Vector3(0,0,-.23),.48,.065,.005,Art.mat(Color("#df7946"),.7,.7),7).rotation.x=PI*.5
 	projectiles.append({"node":n,"dir":dir,"life":2.3,"damage":damage})
 func update_projectiles(dt:float)->void:
 	for i in range(projectiles.size()-1,-1,-1):
@@ -489,13 +621,26 @@ func update_projectiles(dt:float)->void:
 
 func spawn_loot(p:Vector3,rare:bool)->void:
 	var n:=CryptArt.pivot(self,p)
-	var c:=Color("#78cbbf") if rare or rng.randf()<0.32 else Color("#e1be75")
-	Art.ball(n,Vector3(0,0.35,0),Vector3(0.24,0.49,0.23),Art.mat(c,0.42,0.7),4,6)
-	var beam:=Art.cone(n,Vector3(0,0.85,0),1.3,0.025,0.02,Art.mat(c,0.8,0.6),5);beam.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var ring:=make_ring(n,0.35,c,0.85);ring.position.y=0.05
-	var bonus:=rng.randi_range(3,7)+(5 if rare else 0)+hero_level
-	var names:=["Ash-etched Sabre","Gravewarden Edge","Hollow Iron","Vowkeeper Blade","Relic of the Nameless"]
-	var item:Dictionary={"name":names[rng.randi_range(0,names.size()-1)],"bonus":bonus,"rarity":"rare" if rare or bonus>=9 else "common"}
+	var roll:=rng.randf()
+	var rarity:="rare" if rare or roll>.83 else ("uncommon" if roll>.45 else "common")
+	var c:=Color("#d2a45c") if rarity=="rare" else Color("#77b9ca") if rarity=="uncommon" else Color("#d8d3b7")
+	Art.ball(n,Vector3(0,.35,0),Vector3(.24,.49,.23),Art.mat(c,.42,.7),4,6)
+	var beam:=Art.cone(n,Vector3(0,.85,0),1.3,.025,.02,Art.mat(c,.8,.6),5);beam.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var ring:=make_ring(n,.35,c,.85);ring.position.y=.05
+	var bonus:=rng.randi_range(3,7)+(5 if rare else 0)+hero_level+(2 if rarity=="rare" else 0)
+	var slots:Array[String]=["weapon","head","chest","relic"]
+	var slot:=slots[0] if kills<=2 or rare else slots[floori(kills/2.0)%4]
+	var item:Dictionary={"slot":slot,"rarity":rarity,"power":0,"armor":0,"vitality":0}
+	match slot:
+		"weapon":
+			var names:=["Ash-etched Sabre","Gravewarden Edge","Hollow Iron","Vowkeeper Blade"]
+			item.name=names[rng.randi_range(0,names.size()-1)];item.icon="sword";item.power=bonus
+		"head":
+			item.name="Cinderwatch Helm";item.icon="helm";item.armor=bonus;item.vitality=bonus
+		"chest":
+			item.name="Oathforged Cuirass";item.icon="armor";item.armor=bonus+2;item.vitality=bonus*2
+		"relic":
+			item.name="Seal of the Nameless";item.icon="relic";item.power=ceili(bonus*.65);item.vitality=bonus*2
 	drops.append({"node":n,"item":item,"age":0.0})
 
 func update_drops(dt:float)->void:
@@ -503,10 +648,9 @@ func update_drops(dt:float)->void:
 		var d:Dictionary=drops[i];var n:Node3D=d.node
 		d.age=float(d.age)+dt
 		n.rotation.y+=dt*1.6
-		if flat_dist(hero.position,n.position)<1.22:
+		if flat_dist(hero.position,n.position)<1.22 and items.size()<BAG_LIMIT:
 			items.append(d.item)
-			if items.size()>7:items.remove_at(0)
-			hud.notify("Recovered: "+str(d.item.name)+"  (+%d)"%int(d.item.bonus));sfx.play("memory",0.5)
+			hud.notify("Recovered: "+str(d.item.name));sfx.play("memory",0.5)
 			n.queue_free();drops.remove_at(i)
 		else:drops[i]=d
 
@@ -519,6 +663,8 @@ func update_hud()->void:
 	hud.room_index=current_room
 	hud.cooldown=hero.attack_cooldown;hud.cleave_cd=cleave_cd;hud.dodge_cd=dodge_cd
 	hud.items=items;hud.equipment=equipment
+	hud.attack_power=int(hero.damage)+stat_total("power")+(hero_level-1)*3
+	hud.armor=stat_total("armor")
 	hud.objective=["The First Seal","The Hollow Nave","The Ashen Keeper"][current_room]
 	hud.subtitle="Descend through the opened seal" if room_done[current_room] else "Defeat the forgotten   %d remaining"%room_counts[current_room]
 	hud.boss_max=0
@@ -555,7 +701,22 @@ func smoke_test()->void:
 	spawn_loot(hero.position,false)
 	update_drops(0.02)
 	assert(items.size()>0)
-	on_command("equip_0");assert(int(equipment.bonus)>0)
+	# Choose an actual weapon, then verify an equipment swap and armour.
+	items.clear()
+	items.append({"name":"Test Edge","slot":"weapon","power":9,"rarity":"uncommon","icon":"sword"})
+	on_command("item_0");on_command("equip_selected");assert(stat_total("power")==9)
+	items.append({"name":"Test Helm","slot":"head","armor":7,"vitality":12,"rarity":"common","icon":"helm"})
+	on_command("item_"+str(items.size()-1));on_command("equip_selected");assert(hero.defense==7 and hero.max_hp>=112)
+	on_command("unequip_selected");assert(hero.defense==0)
+	# Attack movement and recovery dodge, with strike direction locked.
+	hero.attack_cooldown=0;hero.attack_time=0;hero.desired_move=Vector3.RIGHT
+	assert(hero.attack("slash",Vector3.FORWARD))
+	var move_start:=hero.position
+	for tick in 13:hero.step(1.0/60.0)
+	assert(hero.position.distance_to(move_start)>.08,"Basic attack preserves movement")
+	assert(hero.facing.dot(Vector3.FORWARD)>.9,"Attack direction stays locked")
+	assert(hero.dodge(Vector3.RIGHT),"Recovery dodge cancels")
+	hero.dodge_time=0;hero.attack_time=0
 	hero.position=Vector3(0,0,-1);update_progress();assert(current_room==1)
 	for m in enemies:
 		if m.room==1 and not m.dead:m.receive_hit(999,hero.position)
@@ -563,7 +724,7 @@ func smoke_test()->void:
 	for m in enemies:
 		if m.room==2 and not m.dead:m.receive_hit(999,hero.position)
 	assert(state=="victory")
-	print("SMOKE PASS: movement, melee, cleave, resource, potion, gates, loot, equipment, progression, boss and victory")
+	print("SMOKE PASS: movement, melee, moving attack, recovery evade, cleave, resource, potion, gates, loot, equipment swap, armor, progression, boss and victory")
 	get_tree().quit()
 
 func capture(folder:String,name_value:String)->void:
@@ -584,9 +745,20 @@ func capture_test()->void:
 	enemies[0].position=Vector3(-1.1,0,7.7);enemies[1].position=Vector3(2.0,0,7.5)
 	hero.facing=flat_dir(hero.position,enemies[0].position)
 	slash_effect(hero.position,hero.facing,2.3,false)
+	impact(enemies[0].position,hero.facing,Color("#f9d4a2"),false)
+	update_effects(.05)
 	await capture(folder,"02-combat.png")
 	hud.touch_mode=true
 	await capture(folder,"03-tablet.png")
+	items.clear()
+	items.append({"name":"Gravewarden Edge","slot":"weapon","power":9,"rarity":"rare","icon":"sword"})
+	items.append({"name":"Oathforged Cuirass","slot":"chest","armor":8,"vitality":14,"rarity":"uncommon","icon":"armor"})
+	items.append({"name":"Seal of the Nameless","slot":"relic","power":4,"vitality":8,"rarity":"rare","icon":"relic"})
+	items.append({"name":"Cinderwatch Helm","slot":"head","armor":5,"vitality":4,"rarity":"common","icon":"helm"})
+	on_command("inventory");on_command("item_0")
+	await get_tree().process_frame
+	await capture(folder,"05-inventory.png")
+	on_command("close_inventory")
 	current_room=2;hero.position=Vector3(0,0,-26.0);hud.touch_mode=false
 	await capture(folder,"04-keeper.png")
 	print("VISUAL CAPTURE COMPLETE");get_tree().quit()
