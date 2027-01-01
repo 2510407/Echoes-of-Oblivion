@@ -5,6 +5,11 @@ signal struck(attacker:CryptFighter,style:String)
 signal killed(victim:CryptFighter)
 signal hurt(victim:CryptFighter,damage:float)
 var kind:="hero"
+var pattern_index:=0
+var phase:=1
+var lunge_left:=0.0
+var lunge_hit:=false
+var attack_target:=Vector3.ZERO
 var class_id:="warden"
 var attack_speed:=1.0
 var guard_time:=0.0
@@ -63,15 +68,23 @@ func _ready()->void:
 	floor_snap_length=0.20
 	safe_margin=0.007
 	var shape:=CapsuleShape3D.new()
-	shape.radius=0.30 if kind!="boss" else 0.55
-	shape.height=1.66 if kind!="boss" else 2.4
+	shape.radius=.55 if is_boss() else .36 if kind=="hound" else .30
+	shape.height=2.65 if is_boss() else .88 if kind=="hound" else 1.66
 	var c:=CollisionShape3D.new();c.shape=shape;c.position.y=shape.height*0.5
 	add_child(c)
 	if kind=="hero":
 		var spec:=RPGData.data(class_id)
 		max_hp=float(spec.hp);damage=float(spec.power);speed=float(spec.speed)
 	elif kind=="boss":
-		max_hp=280;damage=23;speed=2.5
+		max_hp=290;damage=23;speed=2.5
+	elif kind=="fen_boss":
+		max_hp=650;damage=32;speed=2.8
+	elif kind=="hound":
+		max_hp=65;damage=14;speed=5.1
+	elif kind=="hexer":
+		max_hp=92;damage=13;speed=2.55
+	elif kind=="bulwark":
+		max_hp=155;damage=20;speed=2.35;defense=3
 	elif kind=="archer":
 		max_hp=54;damage=12;speed=2.7
 	elif kind=="guard":
@@ -79,23 +92,105 @@ func _ready()->void:
 	elif kind!="hero":
 		max_hp=54;damage=11;speed=3.25
 	hp=max_hp
-	build_model()
-	shadow_disc=CryptArt.soft_shadow(self,0.8 if kind!="boss" else 1.25)
+	if kind=="hound":build_hound()
+	else:build_model()
+	shadow_disc=CryptArt.soft_shadow(self,1.35 if is_boss() else .95 if kind=="hound" else .8)
 	age=randf()*PI
 	ai_delay=randf()*0.32
+
+func is_boss()->bool:return kind in ["boss","fen_boss"]
+
+func display_name()->String:
+	match kind:
+		"ashbound":return "ASHBOUND"
+		"guard":return "GRAVE GUARD"
+		"archer":return "ASHEN ACOLYTE"
+		"boss":return "THE ASHEN KEEPER"
+		"hound":return "MIRE HOUND"
+		"hexer":return "FEN HEXER"
+		"bulwark":return "DROWNED BULWARK"
+		"fen_boss":return "VESKAR, THE HOLLOW ROOT"
+		_:return kind.to_upper()
+
+func build_hound()->void:
+	model=CryptArt.pivot(self)
+	var skin:=CharacterArt.forged(Color("#536752"),.05)
+	var hide_mat:=Art.mat(Color("#303c36"),.86)
+	var bone:=Art.mat(Color("#c6c9a3"),.72)
+	var moss:=Art.mat(Color("#859971"),.76)
+	var eye:=Art.mat(Color("#b5ed8e"),.42,1.7)
+	# Long shoulders, angular haunches, exposed rib armour and a low skull.
+	chest=CryptArt.pivot(model,Vector3(0,.64,-.13))
+	Art.ball(chest,Vector3(0,.035,0),Vector3(.59,.63,.90),hide_mat,7,12)
+	Art.ball(chest,Vector3(0,-.035,.45),Vector3(.44,.43,.54),skin,6,10)
+	for j in 5:
+		var z:=.12+j*.113
+		for side:float in [-1,1]:
+			var pts:Array[Vector3]=[Vector3(0,.27,z),Vector3(side*.22,.19,z),Vector3(side*.26,-.04,z),Vector3(side*.12,-.18,z)]
+			CharacterArt.curve(chest,pts,.034,bone,.32,6)
+		Art.cone(chest,Vector3(0,.35,z),.20,.065,.005,moss,6).rotation.x=-.3
+	head=CryptArt.pivot(chest,Vector3(0,.025,-.49))
+	Art.ball(head,Vector3(0,.02,-.10),Vector3(.37,.34,.43),skin,6,10)
+	Art.ball(head,Vector3(0,-.07,-.30),Vector3(.24,.18,.38),bone,5,9)
+	Art.ball(head,Vector3(0,-.105,-.31),Vector3(.23,.055,.32),hide_mat,4,8)
+	for side:float in [-1,1]:
+		Art.ball(head,Vector3(side*.145,.063,-.20),Vector3(.085,.069,.072),eye,5,8)
+		Art.beam(head,Vector3(side*.11,.15,-.02),Vector3(side*.20,.38,.09),.09,skin,.008,6)
+		for j in 3:Art.cone(head,Vector3(side*.09,-.10,-.22-j*.09),.13,.025,0.,bone,5).rotation.z=PI
+	for z:float in [-.27,.45]:
+		for side:float in [-1,1]:
+			var leg:=CryptArt.pivot(model,Vector3(side*.22,.63,z))
+			var knee:=CryptArt.pivot(leg,Vector3(0,-.29,.07 if z>0 else -.04))
+			var foot:=CryptArt.pivot(knee,Vector3(0,-.27,-.08))
+			legs.append(leg);knees.append(knee);feet.append(foot)
+			Art.beam(leg,Vector3.ZERO,knee.position,.09,skin,.055,7)
+			Art.ball(knee,Vector3.ZERO,Vector3(.14,.15,.14),bone,5,8)
+			Art.beam(knee,Vector3.ZERO,foot.position,.064,hide_mat,.04,7)
+			Art.ball(foot,Vector3(0,-.032,-.035),Vector3(.17,.105,.25),skin,5,9)
+			for claw in 3:Art.beam(foot,Vector3((claw-1)*.044,-.03,-.09),Vector3((claw-1)*.044,-.06,-.17),.022,bone,.004,5)
+	cloak=CryptArt.pivot(chest,Vector3(0,.03,.69))
+	CharacterArt.curve(cloak,[Vector3.ZERO,Vector3(.03,.04,.21),Vector3(.07,.12,.41),Vector3(.12,.20,.57)],.065,skin,.92,7)
+	var rig:Array[Node3D]=[model,chest,head,cloak]
+	rig.append_array(legs);rig.append_array(knees);rig.append_array(feet)
+	CharacterArt.batch_rig(model,rig)
+
+func animate_hound(dt:float,s:float)->void:
+	var amp:=clampf(s/5.1,0.,1.)
+	animation_phase+=dt*(2.6+s*2.1)
+	chest.position.y=.64+sin(animation_phase*2.)*.055*amp
+	chest.rotation.x=sin(animation_phase)*.04*amp
+	head.rotation.x=-.10+sin(animation_phase*2.)*.06*amp
+	cloak.rotation.y=sin(animation_phase)*.25
+	for i in 4:
+		var phase_offset:=0.0 if i in [0,3] else PI
+		var f:=sin(animation_phase+phase_offset)*amp
+		legs[i].rotation.x=lerpf(legs[i].rotation.x,f*.78,dt*19.)
+		knees[i].rotation.x=lerpf(knees[i].rotation.x,-maxf(0.,f)*.72,dt*20.)
+	if attack_time>0 and not strike_done:
+		var t:=1.0-attack_time/attack_total
+		chest.position.y-=.13*sin(t*PI)
+		head.rotation.x=-.22
+	if lunge_left>0:
+		chest.position.y+=.14
+		head.rotation.x=-.18
 
 func build_model()->void:
 	var npc:=kind=="npc"
 	var is_hero:=kind=="hero" or npc
-	var boss:=kind=="boss"
-	var guard:=kind=="guard"
-	var archer:=kind=="archer"
+	var boss:=is_boss()
+	var fen:=kind=="fen_boss"
+	var guard:=kind in ["guard","bulwark"]
+	var archer:=kind in ["archer","hexer"]
+	var hexer:=kind=="hexer"
 	var mage:=kind=="hero" and class_id=="emberweaver"
 	var ranger:=kind=="hero" and class_id=="veilstrider"
 	var armored:=is_hero or boss or guard
 	var cloth_color:=Color("#765344") if npc else Color("#32636a") if is_hero else (Color("#693a30") if boss else Color("#514740") if guard else Color("#4b5553"))
 	if mage:cloth_color=Color("#8e4532")
 	if ranger:cloth_color=Color("#596d40")
+	if hexer:cloth_color=Color("#506f54")
+	if kind=="bulwark":cloth_color=Color("#3a5c59")
+	if fen:cloth_color=Color("#3d594e")
 	var cloth_mat:=Art.shader("res://shaders/cloth.gdshader");cloth_mat.set_shader_parameter("tint",cloth_color)
 	var cloth_dark:=Art.mat(Color("#223437") if is_hero else Color("#272826"))
 	var leather:=CharacterArt.forged(Color("#594438") if is_hero else Color("#423429"),0.0)
@@ -108,9 +203,11 @@ func build_model()->void:
 	var bone:=Art.mat(Color("#c6bc9b"),0.68)
 	var bone_dark:=Art.mat(Color("#86765e"))
 	var abyss:=Art.mat(Color("#151619"))
-	var eye:=Art.mat(Color("#e1a35d") if not boss else Color("#ec6253"),0.8,1.6)
+	var eye:=Art.mat(Color("#b5e6a0") if fen or hexer else Color("#e1a35d") if not boss else Color("#ec6253"),0.8,1.6)
 	model=CryptArt.pivot(self)
-	if boss:model.scale=Vector3(1.62,1.62,1.62)
+	if boss:model.scale=Vector3.ONE*(1.86 if fen else 1.62)
+	if kind=="bulwark":model.scale=Vector3(1.17,1.14,1.17)
+	if hexer:model.scale=Vector3(.92,1.11,.92)
 	original_scale=model.scale
 	hips=CryptArt.pivot(model,Vector3(0,0.82,0))
 	chest=CryptArt.pivot(hips,Vector3(0,0.08,0))
@@ -188,6 +285,12 @@ func build_model()->void:
 					var horn:Array[Vector3]=[Vector3(side*.14,.24,0),Vector3(side*.23,.30,.015),Vector3(side*.29,.43,.03),Vector3(side*.26,.54,.04)]
 					CharacterArt.curve(head,horn,.063,brass,.97,9)
 			if boss:CharacterArt.plate(head,Vector3(0,.26,-.148),.12,.19,.06,brass,edge)
+			if fen:
+				for side:float in [-1,1]:
+					for j in range(3):
+						var pt:=Vector3(side*(.23+j*.025),.29+j*.085,.035)
+						Art.beam(head,pt,pt+Vector3(side*(.23-j*.04),.20+j*.04,.04-j*.04),.036,bone,.004,6)
+				Art.ball(chest,Vector3(0,.24,-.27),Vector3(.16,.24,.11),eye,5,8)
 		elif archer:
 			CharacterArt.formed(head,Vector3(0,.2,.06),[Vector4(-.09,.16,.14,0),Vector4(.06,.17,.15,0),Vector4(.17,.115,.10,.07),Vector4(.20,.002,.002,.05)],cloth_mat,16)
 	if mage:
@@ -206,6 +309,10 @@ func build_model()->void:
 			var x:float=(j-1.5)*.043
 			Art.beam(quiver,Vector3(x,.12,0),Vector3(x,.52+float(j%2)*.065,0),.014,edge,.012,5)
 			Art.beam(quiver,Vector3(x,.43,0),Vector3(x,.54,.037),.026,cloth_mat,.008,5)
+	if hexer:
+		for side:float in [-1,1]:
+			Art.beam(head,Vector3(side*.12,.25,.06),Vector3(side*.20,.40,.10),.045,bone,.004,6)
+		Art.ball(head,Vector3(0,.09,-.14),Vector3(.16,.12,.055),cloth_mat,6,10)
 	cloak=CryptArt.pivot(chest,Vector3(0,.37,.16))
 	if is_hero or boss or guard or archer:
 		Art.mesh(cloak,cape_mesh(),cloth_mat)
@@ -261,6 +368,13 @@ func build_model()->void:
 				var p:Array[Vector3]=[Vector3(-.06,.65,0),Vector3(-.17,.79,0),Vector3(-.09,.94,0),Vector3(0,1.0,0),Vector3(.09,.94,0),Vector3(.17,.79,0),Vector3(.06,.65,0)]
 				CharacterArt.curve(blade,p,.037,iron,.05,7)
 				Art.ball(blade,Vector3(0,.83,0),Vector3(.13,.19,.13),eye,5,8)
+			elif fen:
+				# Long hooked root-scepter with a green relic core.
+				Art.beam(blade,Vector3(0,-.39,0),Vector3(0,1.17,0),.075,leather,.052,9)
+				for side_value:float in [-1,1]:
+					var hook:Array[Vector3]=[Vector3(0,.87,0),Vector3(side_value*.22,1.09,0),Vector3(side_value*.26,1.33,0),Vector3(side_value*.13,1.48,0)]
+					CharacterArt.curve(blade,hook,.065,brass,.85,8)
+				Art.ball(blade,Vector3(0,1.23,0),Vector3(.29,.42,.29),eye,5,8)
 			elif ranger:
 				var bow_points:Array[Vector3]=[Vector3(0,-.73,-.14),Vector3(0,-.50,.10),Vector3(0,-.22,.16),Vector3.ZERO,Vector3(0,.22,.16),Vector3(0,.50,.10),Vector3(0,.73,-.14)]
 				CharacterArt.curve(blade,bow_points,.043,leather_light,.5,8)
@@ -298,7 +412,10 @@ func attack(style:="slash",direction:=Vector3.ZERO)->bool:
 	attack_direction=facing
 	attack_total=0.46 if style=="slash" else (0.66 if style=="cleave" else 0.9)
 	if kind=="hero":attack_total/=attack_speed
-	if kind=="boss": attack_total=0.98
+	if is_boss():attack_total=1.18 if style in ["rush","rot","storm"] else 1.02
+	if kind=="hound" and style=="rush":attack_total=.80
+	if kind=="hexer" and style=="hex":attack_total=1.12
+	if kind=="bulwark" and style=="slam":attack_total=.98
 	attack_time=attack_total
 	attack_cooldown=attack_total+0.05
 	strike_done=false
@@ -314,10 +431,13 @@ func dodge(dir:Vector3)->bool:
 func receive_hit(amount:float,source:Vector3)->bool:
 	if dead or invulnerable>0:return false
 	amount=amount*(100.0/(100.0+defense*5.0))
+	if kind=="bulwark" and attack_time<=0:
+		var incoming:=source-global_position;incoming.y=0.
+		if incoming.length_squared()>.01 and incoming.normalized().dot(facing)>.29:amount*=.50
 	if guard_time>0:amount*=.55
 	hp=maxf(0,hp-amount)
 	hurt_time=0.19
-	if kind not in ["hero","boss","npc"]:
+	if kind not in ["hero","boss","fen_boss","npc","bulwark"]:
 		knock_dir=(global_position-source);knock_dir.y=0.;knock_dir=knock_dir.normalized()
 		knock_time=.13
 	if kind=="hero":invulnerable=0.25
@@ -359,21 +479,24 @@ func step(dt:float)->void:
 			move_dir*=speed_factor
 			facing=attack_direction
 		else:move_dir=Vector3.ZERO
-	if dodge_time>0:
+	if lunge_left>0:
+		lunge_left=maxf(0.0,lunge_left-dt);move_dir=attack_direction*(12.0/speed);facing=attack_direction
+	elif dodge_time>0:
 		move_dir=facing*2.55
 	elif attack_time<=0 and move_dir.length_squared()>0.012:
 		facing=move_dir.normalized()
 	if knock_time>0.0:
 		knock_time=maxf(0.,knock_time-dt)
 		move_dir=move_dir*.45+knock_dir*knock_time*3.0
-	velocity.x=move_toward(velocity.x,move_dir.x*speed,dt*44)
-	velocity.z=move_toward(velocity.z,move_dir.z*speed,dt*44)
+	velocity.x=move_toward(velocity.x,move_dir.x*speed,dt*(250.0 if lunge_left>0 else 44.0))
+	velocity.z=move_toward(velocity.z,move_dir.z*speed,dt*(250.0 if lunge_left>0 else 44.0))
 	velocity.y=-0.6
 	move_and_slide()
 	model.rotation.y=lerp_angle(model.rotation.y,atan2(-facing.x,-facing.z),1.0-exp(-dt*18.0))
 	animate(dt,Vector2(velocity.x,velocity.z).length())
 
 func animate(dt:float,s:float)->void:
+	if kind=="hound":animate_hound(dt,s);return
 	var amp:=clampf(s/speed,0.0,1.0)
 	animation_phase+=dt*(1.7+s*2.6)
 	var wave:=sin(animation_phase)
@@ -405,12 +528,12 @@ func animate(dt:float,s:float)->void:
 		elbows[1].rotation.x=-0.68+0.38*swing
 		arms[0].rotation.x=-0.54
 		hips.position.y-=0.035*sin(t*PI)
-		if attack_style=="cleave" or attack_style=="slam":
+		if attack_style in ["cleave","slam","rush","storm"]:
 			chest.rotation.x=-0.21*sin(t*PI)
 			arms[1].rotation.x=lerpf(-2.55,-0.35,swing)
 			arms[1].rotation.z=-0.45-0.65*sin(swing*PI)
 			arms[0].rotation.x=-1.15+0.6*swing
-		elif attack_style=="shot":
+		elif attack_style in ["shot","fan","hex","rot"]:
 			chest.rotation.y=-0.28
 			arms[1].rotation=Vector3(-1.72+0.8*swing,0.0,-0.26)
 			elbows[1].rotation.x=-0.6

@@ -1,6 +1,6 @@
 extends Node3D
 
-const VERSION:="0.6.0"
+const VERSION:="0.7.0"
 var class_id:="warden"
 var talents:Dictionary={}
 var signature_cd:=0.0
@@ -11,6 +11,12 @@ var run_active:=false
 const STARTER:={"name":"Wanderer's Blade","slot":"weapon","power":0,"armor":0,"vitality":0,"rarity":"common","icon":"sword"}
 const BAG_LIMIT:=20
 var dungeon:AshenDungeon
+var sanctum:FenSanctum
+var sanctum_return:Node3D
+var sanctum_boss_return:Node3D
+var sanctum_complete:=false
+var fen_reward_claimed:=false
+var dangers:Array[Dictionary]=[]
 var wilds:AshenWilds
 var zone:="wilds"
 var world_env:Environment
@@ -38,8 +44,8 @@ var camera_focus:=Vector3.ZERO
 var state:="title"
 var rng:=RandomNumberGenerator.new()
 var current_room:=0
-var room_counts:Array[int]=[0,0,0]
-var room_done:Array[bool]=[false,false,false]
+var room_counts:Array[int]=[0,0,0,0,0,0]
+var room_done:Array[bool]=[false,false,false,false,false,false]
 var experience:=0
 var xp_next:=45
 var hero_level:=1
@@ -83,6 +89,7 @@ func _ready()->void:
 	setup_lighting()
 	dungeon=AshenDungeon.new()
 	add_child(dungeon)
+	sanctum=FenSanctum.new();sanctum.position=FenSanctum.ORIGIN;add_child(sanctum)
 	wilds=AshenWilds.new()
 	add_child(wilds)
 	camera=Camera3D.new()
@@ -156,6 +163,21 @@ func spawn_game()->void:
 		var mob:=spawn_fighter(data[0],data[1],-1)
 		mob.max_hp*=.84;mob.hp=mob.max_hp;mob.damage*=.82
 		enemies.append(mob);field_total+=1
+	# v0.6's first twenty-three enemy indices are permanent save IDs.
+	for data:Array in [
+		["hound",Vector3(37,0,98.5)],["hound",Vector3(44,0,100.5)],["bulwark",Vector3(43,0,96.4)],
+		["hexer",Vector3(59,0,104.2)],["hound",Vector3(61,0,108.1)],["bulwark",Vector3(58,0,101.5)],
+		["hound",Vector3(49,0,84)],["hexer",Vector3(52,0,85.6)],["bulwark",Vector3(54,0,82.4)],
+		["hound",Vector3(65,0,87)],["hexer",Vector3(67,0,84)],["hound",Vector3(62,0,88.2)],
+		["hound",Vector3(48,0,112)],["hexer",Vector3(46,0,111.3)]]:
+		var mob:=spawn_fighter(data[0],data[1],-1)
+		enemies.append(mob);field_total+=1
+	for data:Array in [
+		["hound",Vector3(-19,0,8.2),3],["hound",Vector3(-22,0,10.5),3],["hexer",Vector3(-22,0,4.7),3],["bulwark",Vector3(-17,0,5.5),3],
+		["bulwark",Vector3(18,0,8),4],["hexer",Vector3(21,0,4.5),4],["hound",Vector3(21.8,0,10.1),4],["hexer",Vector3(16.9,0,11.5),4],
+		["fen_boss",Vector3(0,0,-15.7),5],["hound",Vector3(-4.8,0,-13),5],["hound",Vector3(5.1,0,-13.2),5]]:
+		var mob:=spawn_fighter(data[0],FenSanctum.ORIGIN+(data[1] as Vector3),int(data[2]))
+		enemies.append(mob);room_counts[mob.room]+=1
 	caretaker=CryptFighter.new();caretaker.kind="npc";caretaker.room=-1
 	caretaker.position=AshenWilds.KEEPER;add_child(caretaker)
 	caretaker.enabled=false;caretaker.facing=Vector3(0,0,1);caretaker.model.rotation.y=PI
@@ -164,6 +186,8 @@ func spawn_game()->void:
 	nameplate.modulate=Color("#e3c78d");nameplate.outline_size=8;caretaker.add_child(nameplate)
 	crypt_return=exit_marker(CRYPT_EXIT,"RETURN TO CINDERWOOD")
 	boss_return=exit_marker(BOSS_EXIT,"RETURN TO CINDERWOOD")
+	sanctum_return=exit_marker(FenSanctum.EXIT,"RETURN TO BLACKFEN")
+	sanctum_boss_return=exit_marker(FenSanctum.BOSS_EXIT,"RETURN TO BLACKFEN")
 	target_ring=make_ring(self,0.55,Color("#b7764f"),0.85)
 	target_ring.hide()
 	destination_ring=make_ring(self,0.36,Color("#73b7ae"),0.66)
@@ -190,25 +214,42 @@ func exit_marker(p:Vector3,txt:String)->Node3D:
 	label_node.modulate=Color("#a6e6d6");label_node.outline_size=7;n.add_child(label_node)
 	return n
 
+func room_zone(room:int)->String:
+	return "wilds" if room==-1 else "crypt" if room<3 else "sanctum"
+
+func position_zone(p:Vector3)->String:
+	return "wilds" if p.z>60 else "sanctum" if p.x>85 else "crypt"
+
 func enemy_active(m:CryptFighter)->bool:
-	return (m.room==-1 if zone=="wilds" else m.room==current_room)
+	if room_zone(m.room)!=zone:return false
+	if zone=="wilds":return true
+	if zone=="sanctum":return m.room<5 or (room_done[3] and room_done[4])
+	return m.room==current_room
 
 func ground_at(p:Vector3)->Vector3:
-	return wilds.nearest_ground(p) if zone=="wilds" else dungeon.nearest_ground(p)
+	return wilds.nearest_ground(p) if zone=="wilds" else sanctum.nearest_ground(p) if zone=="sanctum" else dungeon.nearest_ground(p)
 
 func has_ground(p:Vector3)->bool:
-	return wilds.has_ground(p) if zone=="wilds" else dungeon.has_ground(p)
+	return wilds.has_ground(p) if zone=="wilds" else sanctum.has_ground(p) if zone=="sanctum" else dungeon.has_ground(p)
 
 func switch_zone(next:String,p:Vector3,announce:=true)->void:
 	zone=next
 	var outdoors:=zone=="wilds"
 	wilds.visible=outdoors;wilds.set_process(outdoors)
-	dungeon.visible=not outdoors;dungeon.set_process(not outdoors)
+	dungeon.visible=zone=="crypt";dungeon.set_process(zone=="crypt")
+	sanctum.visible=zone=="sanctum";sanctum.set_process(zone=="sanctum")
 	caretaker.visible=outdoors
-	crypt_return.visible=not outdoors
-	boss_return.visible=not outdoors and crypt_complete
-	for m in enemies:m.visible=(m.room==-1)==outdoors
-	for d in drops:(d.node as Node3D).visible=(d.node.position.z>60)==outdoors
+	crypt_return.visible=zone=="crypt"
+	boss_return.visible=zone=="crypt" and crypt_complete
+	sanctum_return.visible=zone=="sanctum"
+	sanctum_boss_return.visible=zone=="sanctum" and sanctum_complete
+	for m in enemies:
+		m.visible=room_zone(m.room)==zone
+		m.attack_time=0; m.strike_done=true;m.lunge_left=0.;m.desired_move=Vector3.ZERO
+	for d in drops:(d.node as Node3D).visible=position_zone(d.node.position)==zone
+	for h in dangers:
+		if is_instance_valid(h.node):h.node.queue_free()
+	dangers.clear()
 	for q in projectiles:
 		if is_instance_valid(q.node):q.node.queue_free()
 	projectiles.clear()
@@ -223,13 +264,20 @@ func switch_zone(next:String,p:Vector3,announce:=true)->void:
 	hero.facing=Vector3.FORWARD;hero.model.rotation.y=0.
 	hud.clear_controls();hud.map_open=false;hud.inventory_open=false;hud.tree_open=false
 	target_ring.hide();destination_ring.hide()
-	if not outdoors:
+	if zone=="crypt":
 		current_room=0 if p.z>0 else (1 if p.z>-21 else 2)
 		world_env.background_color=Color("#17282c");world_env.ambient_light_color=Color("#a0b3b3")
 		world_env.ambient_light_energy=.58;world_env.tonemap_exposure=.92
 		world_env.fog_light_color=Color("#223c40");world_env.fog_density=.012
 		key_light.light_color=Color("#b0c8ca");key_light.light_energy=.48
 		player_torch.light_energy=.39;camera.size=11.8
+	elif zone=="sanctum":
+		current_room=3
+		world_env.background_color=Color("#102426");world_env.ambient_light_color=Color("#90b6b4")
+		world_env.ambient_light_energy=.58;world_env.tonemap_exposure=.84
+		world_env.fog_light_color=Color("#17393a");world_env.fog_density=.014
+		key_light.light_color=Color("#a9c7be");key_light.light_energy=.48
+		player_torch.light_energy=.43;camera.size=12.5
 	else:
 		world_env.background_color=Color("#172524");world_env.ambient_light_color=Color("#95b1aa")
 		world_env.ambient_light_energy=.52;world_env.tonemap_exposure=.88
@@ -239,7 +287,7 @@ func switch_zone(next:String,p:Vector3,announce:=true)->void:
 	camera_focus=hero.position+Vector3(0,.4,-.7);snap_camera()
 	current_area=""
 	if announce:
-		hud.notify("Cinderwood" if outdoors else "Ashen Crypt — The First Seal")
+		hud.notify("Cinderwood" if outdoors else "Drowned Sanctum — Twin Seals" if zone=="sanctum" else "Ashen Crypt — The First Seal")
 		ring_effect(p,1.4,fx_teal,.6)
 	interaction_cd=.25
 
@@ -248,6 +296,9 @@ func nearby_action()->String:
 	if zone=="wilds":
 		if flat_dist(hero.position,AshenWilds.KEEPER)<2.7:return "TALK / REST"
 		if flat_dist(hero.position,AshenWilds.ENTRY)<2.7:return "ENTER CRYPT"
+		if flat_dist(hero.position,AshenWilds.FEN_ENTRY)<2.8:return "ENTER SANCTUM"
+	elif zone=="sanctum":
+		if flat_dist(hero.position,FenSanctum.EXIT)<2.3 or (sanctum_complete and flat_dist(hero.position,FenSanctum.BOSS_EXIT)<2.4):return "RETURN TO BLACKFEN"
 	else:
 		if flat_dist(hero.position,CRYPT_EXIT)<2.3 or (crypt_complete and flat_dist(hero.position,BOSS_EXIT)<2.4):return "RETURN TO WILDS"
 	return ""
@@ -258,13 +309,19 @@ func interact()->void:
 		"TALK / REST":
 			hero.hp=hero.max_hp;essence=max_essence;potions=maxi(potions,3)
 			interaction_cd=.5
-			if crypt_complete and not reward_claimed:
+			if sanctum_complete and not fen_reward_claimed:
+				fen_reward_claimed=true;coins+=75
+				var prize:Dictionary={"name":"Heart of Blackfen","slot":"relic","power":12,"vitality":28,"armor":6,"rarity":"legendary","icon":"relic","leech":3,"skill":13,"regen":2,"item_level":5}
+				if items.size()<BAG_LIMIT:items.append(prize)
+				else:place_loot(hero.position,prize)
+				hud.notify("Mara: Blackfen's curse has lifted.  +75 ash")
+			elif crypt_complete and not reward_claimed:
 				reward_claimed=true;coins+=35
 				var reward:Dictionary={"name":"Mara's Oath","slot":"relic","power":6,"vitality":16,"armor":2,"rarity":"rare","icon":"relic"}
 				if items.size()<BAG_LIMIT:items.append(reward)
 				else:
 					spawn_loot(hero.position,true);drops[-1].item=reward
-				hud.notify("Mara: You have brought the forgotten home.  +35 ash")
+				hud.notify("Mara: The eastern Sanctum is now unsealed.  +35 ash")
 			elif not spoke_to_keeper:
 				spoke_to_keeper=true
 				hud.notify("Mara: Follow the northern road to the Ashen Crypt.")
@@ -272,6 +329,11 @@ func interact()->void:
 			ring_effect(hero.position,1.45,fx_teal,.6);sfx.play("memory",.6)
 		"ENTER CRYPT":
 			switch_zone("crypt",AshenDungeon.SPAWN)
+		"ENTER SANCTUM":
+			if not crypt_complete:hud.notify("The eastern seal requires the Ashen Keeper's defeat.")
+			else:switch_zone("sanctum",FenSanctum.SPAWN)
+		"RETURN TO BLACKFEN":
+			switch_zone("wilds",AshenWilds.FEN_RETURN)
 		"RETURN TO WILDS":
 			switch_zone("wilds",AshenWilds.RETURN)
 	save_run()
@@ -492,7 +554,7 @@ func nearest_screen_enemy(pos:Vector2)->CryptFighter:
 	var d:=53.0
 	for m in enemies:
 		if m.dead or not enemy_active(m):continue
-		var p:=camera.unproject_position(m.global_position+Vector3.UP*(1.35 if m.kind=="boss" else 0.8))
+		var p:=camera.unproject_position(m.global_position+Vector3.UP*(1.35 if m.is_boss() else 0.8))
 		var e:=p.distance_to(pos)
 		if e<d:best=m;d=e
 	return best
@@ -574,28 +636,120 @@ func update_ai(m:CryptFighter,dt:float)->void:
 	if m.dead:return
 	if not enemy_active(m):
 		m.desired_move=Vector3.ZERO;return
-	if zone=="wilds" and (hero.position.z>111.5 or flat_dist(m.position,m.goal)>13.5):
-		m.desired_move=flat_dir(m.position,m.goal) if flat_dist(m.position,m.goal)>1.2 else Vector3.ZERO
+	if zone=="wilds" and ((hero.position.z>111.5 and absf(hero.position.x)<15) or flat_dist(m.position,m.goal)>16.5):
+		m.desired_move=steer_around(m,flat_dir(m.position,m.goal)) if flat_dist(m.position,m.goal)>1.2 else Vector3.ZERO
 		return
 	var d:=flat_dist(hero.global_position,m.global_position)
-	if d>10.0:
-		m.desired_move=flat_dir(m.position,m.goal) if zone=="wilds" and flat_dist(m.position,m.goal)>1.4 else Vector3.ZERO;return
+	if d>(13.0 if m.is_boss() else 10.0):
+		m.desired_move=steer_around(m,flat_dir(m.position,m.goal)) if zone=="wilds" and flat_dist(m.position,m.goal)>1.4 else Vector3.ZERO;return
 	m.ai_delay=maxf(0,m.ai_delay-dt)
-	var range:=1.85 if m.kind!="boss" else 2.75
-	if m.kind=="archer":range=6.4
+	if m.is_boss() and m.phase==1 and m.hp<=m.max_hp*.48:
+		m.phase=2;m.ai_delay=minf(m.ai_delay,.4)
+		shockwave(m.position,4.3,Color("#a3d8ae") if m.kind=="fen_boss" else Color("#e88b5b"),.65)
+		burst(m.position+Vector3.UP*1.1,Vector3.UP,Color("#b5d8ac") if m.kind=="fen_boss" else fx_gold,35,true)
+		hud.notify("VESKAR — THE FEN AWAKENS" if m.kind=="fen_boss" else "ASHEN KEEPER — THE OATH FRACTURES")
+	var attack_range_value:=1.85
+	match m.kind:
+		"archer":attack_range_value=6.4
+		"hexer":attack_range_value=7.1
+		"hound":attack_range_value=4.7
+		"bulwark":attack_range_value=2.5
+		"boss","fen_boss":attack_range_value=7.8
 	var dir:=flat_dir(m.global_position,hero.global_position)
-	if m.attack_time>0:
+	if m.attack_time>0 or m.lunge_left>0:
 		m.desired_move=Vector3.ZERO;return
-	if d>range:
+	if d>attack_range_value:
 		m.desired_move=steer_around(m,dir)
-	elif m.kind=="archer" and d<2.9:
+	elif m.kind in ["archer","hexer"] and d<2.8 and not m.test_move(m.global_transform,-dir*.45):
 		m.desired_move=-dir
 	else:
 		m.desired_move=Vector3.ZERO
 		m.facing=dir
-		if m.ai_delay<=0 and m.attack("shot" if m.kind=="archer" else ("slam" if m.kind=="boss" else "slash"),dir):
-			m.ai_delay=(0.8 if m.kind=="boss" else 0.65)+rng.randf_range(0,0.45)
-			if m.kind=="boss":telegraph(m.global_position,3.1,.68)
+		if m.ai_delay>0:return
+		var style:="slash"
+		match m.kind:
+			"archer":style="shot"
+			"hexer":style="hex"
+			"hound":style="rush" if d>1.65 else "slash"
+			"bulwark":style="slam" if m.pattern_index%2==0 else "slash"
+			"boss":
+				var patterns:Array[String]=["slam","fan","rush","storm"]
+				style=patterns[m.pattern_index%patterns.size()]
+				if style=="slam" and d>3.5:style="rush"
+				if style=="rush" and d>5.9:style="fan"
+			"fen_boss":
+				var patterns:Array[String]=["rot","fan","slam","storm"]
+				style=patterns[m.pattern_index%patterns.size()]
+				if style=="slam" and d>4.0:style="rot"
+		if m.attack(style,dir):
+			m.pattern_index+=1;m.attack_target=hero.position
+			m.ai_delay=(.62 if m.phase==2 else 1.02) if m.is_boss() else 1.0 if m.kind=="hexer" else .62+rng.randf_range(0,.36)
+			prepare_enemy_attack(m,style)
+
+func prepare_enemy_attack(m:CryptFighter,style:String)->void:
+	var windup:=m.attack_total*.56
+	var c:=Color("#e17648")
+	match style:
+		"rush":
+			show_warning(m.position+m.attack_direction*2.65,Vector2(2.3,5.4),windup,c,true,m.attack_direction)
+		"slam":
+			show_warning(m.position,Vector2.ONE*(7.8 if m.kind=="fen_boss" else 6.2 if m.is_boss() else 5.0),windup,c)
+		"storm":
+			show_warning(m.position,Vector2.ONE*4.2,windup,Color("#df8d55"))
+		"hex":
+			add_danger(m.attack_target,1.65,windup+.16,2.7,m.damage*.48,Color("#9dbf5d"),m)
+		"rot":
+			add_danger(m.attack_target,2.1,windup+.26,3.6,m.damage*.72,Color("#a6c969"),m)
+			if m.phase==2:
+				var side:=m.attack_direction.cross(Vector3.UP)
+				for p:Vector3 in [m.attack_target+side*3.1,m.attack_target-side*3.1]:
+					if has_ground(p):add_danger(p,1.55,windup+.60,2.7,m.damage*.48,Color("#a6c969"),m)
+		"fan":
+			for i in 3:
+				var d:=m.attack_direction.rotated(Vector3.UP,float(i-1)*.28)
+				show_warning(m.position+d*2.8,Vector2(.48,5.7),windup,Color("#db9d58"),true,d)
+
+func danger_mesh(p:Vector3,dimensions:Vector2,color:Color,rectangle:bool,dir:Vector3)->MeshInstance3D:
+	var plane:=PlaneMesh.new();plane.size=dimensions
+	var mat:=Art.shader("res://shaders/danger_zone.gdshader")
+	mat.set_shader_parameter("tint",color);mat.set_shader_parameter("rectangular",1.0 if rectangle else 0.0)
+	var node:=Art.mesh(self,plane,mat,p+Vector3.UP*.055)
+	if rectangle:node.rotation.y=atan2(dir.x,dir.z)
+	node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return node
+
+func show_warning(p:Vector3,dimensions:Vector2,duration:float,color:Color,rectangle:=false,dir:=Vector3.FORWARD)->void:
+	var n:=danger_mesh(p,dimensions,color,rectangle,dir)
+	effects.append({"node":n,"kind":"danger_warning","life":duration,"max":duration,"base":Vector3.ONE})
+
+func add_danger(p:Vector3,radius:float,delay:float,duration:float,damage:float,color:Color,owner:CryptFighter)->void:
+	var center:=ground_at(p)
+	var n:=danger_mesh(center,Vector2.ONE*radius*2.0,color,false,Vector3.FORWARD)
+	dangers.append({"node":n,"p":center,"radius":radius,"delay":delay,"initial":delay,"life":duration,"damage":damage,"active":false,"tick":0.0,"owner":owner,"color":color})
+
+func update_dangers(dt:float)->void:
+	for i in range(dangers.size()-1,-1,-1):
+		var h:Dictionary=dangers[i]
+		var n:MeshInstance3D=h.node
+		var mat:ShaderMaterial=n.material_override
+		if not h.active:
+			if is_instance_valid(h.owner) and h.owner.dead:
+				n.queue_free();dangers.remove_at(i);continue
+			h.delay=float(h.delay)-dt
+			mat.set_shader_parameter("progress",clampf(1.0-float(h.delay)/maxf(.01,float(h.initial)),0.0,1.0))
+			if h.delay<=0:
+				h.active=true;mat.set_shader_parameter("active",1.)
+				shockwave(h.p,float(h.radius),h.color,.45)
+				burst((h.p as Vector3)+Vector3.UP*.25,Vector3.UP,h.color,17)
+				flash_light((h.p as Vector3)+Vector3.UP*.35,h.color,1.1,.2)
+		if h.active:
+			h.life=float(h.life)-dt;h.tick=float(h.tick)-dt
+			if h.tick<=0:
+				h.tick=.58
+				if flat_dist(hero.position,h.p)<float(h.radius) and not hero.dead:
+					hero.receive_hit(float(h.damage),h.p)
+			if h.life<=0:n.queue_free();dangers.remove_at(i);continue
+		dangers[i]=h
 
 func steer_around(m:CryptFighter,dir:Vector3)->Vector3:
 	# Local avoidance keeps field enemies from endlessly walking into headstones,
@@ -623,11 +777,14 @@ func _physics_process(dt:float)->void:
 			hero.step(dt)
 			update_weapon_trail(dt)
 			for e in enemies:
-				if (e.room==-1)!=(zone=="wilds"):continue
+				if room_zone(e.room)!=zone:continue
 				if not enemy_active(e) and not e.dead:continue
-				if zone=="wilds" and flat_dist(hero.position,e.position)>22.0:continue
+				if flat_dist(hero.position,e.position)>23.0:continue
+				var before:=e.position
 				update_ai(e,dt);e.step(dt)
-			update_drops(dt);update_projectiles(dt);update_progress()
+				if e.lunge_left>0 and not e.lunge_hit and flat_dist(hero.position,e.position)<1.15:
+					e.lunge_hit=true;hero.receive_hit(e.damage*1.15,before);impact(hero.position,e.attack_direction,Color("#d77f4c"),true)
+			update_drops(dt);update_projectiles(dt);update_dangers(dt);update_progress()
 			step_cd-=dt
 			if hero.velocity.length()>1.2 and step_cd<=0:step_cd=0.42;sfx.play("step",0.38)
 		else:hero.desired_move=Vector3.ZERO
@@ -640,7 +797,7 @@ func _physics_process(dt:float)->void:
 		hero.step(dt)
 		for e in enemies:
 			if enemy_active(e) and flat_dist(e.position,hero.position)<18:e.step(dt)
-	update_effects(dt)
+	if not (state=="play" and (hud.inventory_open or hud.map_open or hud.tree_open)):update_effects(dt)
 	var target_focus:=hero.global_position+Vector3(0,0.4,-0.7)
 	camera_focus=camera_focus.lerp(target_focus,1.0-exp(-dt*8.0))
 	screen_shake=maxf(0,screen_shake-dt*2.8)
@@ -678,13 +835,37 @@ func on_strike(attacker:CryptFighter,style:String)->void:
 			hero.hitstop=.042 if style=="cleave" else .024
 			sfx.play("heavy_hit" if style=="cleave" else "hit",.9)
 	elif not hero.dead and enemy_active(attacker):
-		if style=="shot":spawn_projectile(attacker.global_position+Vector3.UP*1.0,flat_dir(attacker.global_position,hero.global_position),attacker.damage)
-		else:
-			var rad:=3.1 if style=="slam" else 1.95
-			slash_effect(attacker.global_position,attacker.facing,rad,style=="slam",Color("#c66d52"))
-			var dir:=flat_dir(attacker.global_position,hero.global_position)
-			if flat_dist(attacker.global_position,hero.global_position)<rad and (dir.dot(attacker.facing)>0.05 or style=="slam"):
-				hero.receive_hit(attacker.damage,attacker.global_position)
+		var pos:=attacker.global_position
+		var dir:=attacker.attack_direction
+		var color:=Color("#abd281") if attacker.kind in ["hexer","fen_boss"] else Color("#e49a61")
+		match style:
+			"shot":spawn_projectile(pos+Vector3.UP*1.0,dir,attacker.damage)
+			"fan":
+				var count:=5 if attacker.phase==2 else 3
+				for i in count:
+					var angle:=(float(i)-float(count-1)*.5)*.30
+					spawn_projectile(pos+dir*.45+Vector3.UP*1.05,dir.rotated(Vector3.UP,angle),attacker.damage*.78,color,8.5)
+				burst(pos+Vector3.UP*1.05,dir,color,14,true)
+			"storm":
+				var count:=14 if attacker.phase==2 else 10
+				for i in count:
+					var heading:=dir.rotated(Vector3.UP,float(i)*TAU/float(count))
+					spawn_projectile(pos+heading*.70+Vector3.UP*.9,heading,attacker.damage*.7,color,7.2)
+				shockwave(pos,2.1,color,.6);burst(pos+Vector3.UP*.65,Vector3.UP,color,26,true)
+				if flat_dist(pos,hero.position)<2.1:hero.receive_hit(attacker.damage,pos)
+			"rush":
+				attacker.lunge_left=.42;attacker.lunge_hit=false
+				dust_puff(pos,-dir,.9)
+			"hex","rot":
+				burst(pos+Vector3.UP*.9,dir,color,19,true)
+				flash_light(pos+Vector3.UP*.8,color,1.3,.24)
+			_:
+				var rad:=3.9 if style=="slam" and attacker.kind=="fen_boss" else 3.1 if style=="slam" and attacker.is_boss() else 2.5 if style=="slam" else 1.95
+				slash_effect(pos,dir,rad,style=="slam",Color("#c66d52"))
+				if style=="slam":shockwave(pos,rad,Color("#e98b54"),.45)
+				var to_hero:=flat_dir(pos,hero.global_position)
+				if flat_dist(pos,hero.global_position)<rad and (to_hero.dot(dir)>0.05 or style=="slam"):
+					hero.receive_hit(attacker.damage,pos)
 
 func skill_power(style:String)->float:
 	var base:=power()
@@ -734,7 +915,7 @@ func ranged_strike(style:String)->void:
 
 func on_hurt(victim:CryptFighter,amount:float)->void:
 	var color:=Color("#e6a093") if victim==hero else Color("#f4d3a4")
-	damage_text(victim.global_position+Vector3.UP*(2.2 if victim.kind=="boss" else 1.85),str(int(amount)),color)
+	damage_text(victim.global_position+Vector3.UP*(2.2 if victim.is_boss() else 1.85),str(int(amount)),color)
 	if victim==hero:shockwave(victim.global_position,.68,Color("#d46d55"),.20)
 	if victim==hero:screen_shake=0.25;sfx.play("hit",0.65)
 
@@ -744,9 +925,9 @@ func on_killed(victim:CryptFighter)->void:
 	kills+=1
 	if victim.room==-1:field_kills+=1
 	else:room_counts[victim.room]-=1
-	experience+=35 if victim.kind=="boss" else 15
+	experience+=70 if victim.kind=="fen_boss" else 35 if victim.kind=="boss" else 22 if victim.kind in ["hexer","hound","bulwark"] else 15
 	coins+=rng.randi_range(5,11)
-	if kills%2==0 or victim.kind=="boss":spawn_loot(victim.global_position,victim.kind=="boss")
+	if kills%2==0 or victim.is_boss():spawn_loot(victim.global_position,victim.is_boss())
 	if kills%4==0:potions+=1
 	while experience>=xp_next:
 		experience-=xp_next;hero_level+=1;xp_next+=16
@@ -756,7 +937,7 @@ func on_killed(victim:CryptFighter)->void:
 		sfx.play("memory",0.9)
 	if victim.room==-1:
 		if field_kills==field_total:
-			hud.notify("Cinderwood cleared — all field encounters defeated")
+			hud.notify("Cinderwood and Blackfen cleared — all field encounters defeated")
 			coins+=20;potions+=1
 		save_run();return
 	if room_counts[victim.room]<=0 and not room_done[victim.room]:
@@ -766,10 +947,20 @@ func on_killed(victim:CryptFighter)->void:
 			hud.notify("Seal broken — descend deeper")
 			potions+=1
 			sfx.play("memory",0.8)
-		else:
+		elif victim.room==2:
 			crypt_complete=true;boss_return.show()
-			hud.notify("The Ashen Keeper has fallen — return to Mara")
+			hud.notify("The Ashen Keeper has fallen — Blackfen Sanctum unlocked")
 			write_record()
+		elif victim.room in [3,4]:
+			sanctum.set_seal(victim.room-3);potions+=1
+			if room_done[3] and room_done[4]:
+				sanctum.unlock();hud.notify("Both seals broken — the Hollow Root awakens")
+			else:hud.notify("One seal broken — defeat the other court")
+			sfx.play("memory",.8)
+		else:
+			sanctum_complete=true;sanctum_boss_return.show()
+			hud.notify("Veskar has fallen — return to Mara for your reward")
+			coins+=30;potions+=2;write_record()
 	save_run()
 
 func read_run()->Dictionary:
@@ -790,7 +981,7 @@ func save_run()->void:
 	for d in drops:
 		var p:Vector3=d.node.position
 		pending.append({"item":d.item,"p":[p.x,p.y,p.z]})
-	var data:Dictionary={"schema":1,"class":class_id,"talents":talents,"level":hero_level,"xp":experience,"xp_next":xp_next,"coins":coins,"potions":potions,"gear":equipment,"items":items,"defeated":defeated,"drops":pending,"spoke":spoke_to_keeper,"reward":reward_claimed}
+	var data:Dictionary={"schema":1,"class":class_id,"talents":talents,"level":hero_level,"xp":experience,"xp_next":xp_next,"coins":coins,"potions":potions,"gear":equipment,"items":items,"defeated":defeated,"drops":pending,"spoke":spoke_to_keeper,"reward":reward_claimed,"fen_reward":fen_reward_claimed}
 	var f:=FileAccess.open(run_path,FileAccess.WRITE)
 	if f:f.store_string(JSON.stringify(data));f.flush();hud.has_save=true
 
@@ -804,7 +995,7 @@ func load_run()->void:
 	items.clear()
 	for item in data.get("items",[]):
 		if item is Dictionary and items.size()<BAG_LIMIT:items.append(item)
-	spoke_to_keeper=bool(data.get("spoke",false));reward_claimed=bool(data.get("reward",false))
+	spoke_to_keeper=bool(data.get("spoke",false));reward_claimed=bool(data.get("reward",false));fen_reward_claimed=bool(data.get("fen_reward",false))
 	for index in data.get("defeated",[]):
 		var i:=int(index)
 		if i<0 or i>=enemies.size() or enemies[i].dead:continue
@@ -813,10 +1004,14 @@ func load_run()->void:
 		kills+=1
 		if e.room==-1:field_kills+=1
 		else:room_counts[e.room]-=1
-	for i in 3:
+	for i in 6:
 		room_done[i]=room_counts[i]<=0
 		if room_done[i] and i<2:dungeon.unlock_gate(i)
 	crypt_complete=room_done[2]
+	sanctum_complete=room_done[5]
+	for i in 2:
+		if room_done[i+3]:sanctum.set_seal(i)
+	if room_done[3] and room_done[4]:sanctum.unlock()
 	for d in data.get("drops",[]):
 		if d is Dictionary and d.get("p",[]).size()==3 and d.get("item") is Dictionary:
 			place_loot(Vector3(float(d.p[0]),float(d.p[1]),float(d.p[2])),d.item)
@@ -842,6 +1037,9 @@ func update_progress()->void:
 		var next_area:=wilds.location_name(hero.position)
 		if next_area!=current_area:
 			current_area=next_area
+		return
+	if zone=="sanctum":
+		current_room=5 if hero.position.z<FenSanctum.ORIGIN.z-5.0 else 3 if hero.position.x<FenSanctum.ORIGIN.x else 4
 		return
 	if current_room==0 and room_done[0] and hero.position.z<0.0:
 		current_room=1;hud.notify("The Hollow Nave")
@@ -1055,6 +1253,8 @@ func update_effects(dt:float)->void:
 			"number":
 				n.position.y+=dt*0.73
 				(n as Label3D).modulate.a=minf(1.0,fraction*2.5)
+			"danger_warning":
+				(n as MeshInstance3D).material_override.set_shader_parameter("progress",1.0-fraction)
 			"warning":
 				n.scale=Vector3(1.0+0.14*sin((1-fraction)*PI),0.065,1.0+0.14*sin((1-fraction)*PI))
 			_:
@@ -1063,12 +1263,12 @@ func update_effects(dt:float)->void:
 					n.material_override.albedo_color.a=fraction*0.9
 		effects[i]=e
 
-func spawn_projectile(p:Vector3,dir:Vector3,damage:float)->void:
+func spawn_projectile(p:Vector3,dir:Vector3,damage:float,color:=Color("#f3a56b"),speed:=8.8)->void:
 	var n:=CryptArt.pivot(self,p)
 	n.rotation.y=atan2(dir.x,dir.z)
-	Art.ball(n,Vector3.ZERO,Vector3(.15,.15,.30),Art.mat(Color("#f3a56b"),.35,1.1),6,12)
-	Art.cone(n,Vector3(0,0,-.23),.48,.065,.005,Art.mat(Color("#df7946"),.7,.7),7).rotation.x=PI*.5
-	projectiles.append({"node":n,"dir":dir,"life":2.3,"damage":damage})
+	Art.ball(n,Vector3.ZERO,Vector3(.15,.15,.30),Art.mat(color,.35,1.1),6,12)
+	Art.cone(n,Vector3(0,0,-.23),.48,.065,.005,Art.mat(color.darkened(.24),.7,.7),7).rotation.x=PI*.5
+	projectiles.append({"node":n,"dir":dir,"life":2.3,"damage":damage,"speed":speed})
 func spawn_friendly(p:Vector3,dir:Vector3,damage:float,pierce:bool,c:Color)->void:
 	var n:=CryptArt.pivot(self,p+dir*.45)
 	n.rotation.y=atan2(dir.x,dir.z)
@@ -1093,12 +1293,16 @@ func update_projectiles(dt:float)->void:
 				for e in enemies:
 					if e.dead or not enemy_active(e) or e in q.hit:continue
 					var center:=Vector3(e.position.x,n.position.y,e.position.z)
-					if Geometry3D.get_closest_point_to_segment(center,before,n.position).distance_to(center)<(.85 if e.kind=="boss" else .61):
+					if Geometry3D.get_closest_point_to_segment(center,before,n.position).distance_to(center)<(.85 if e.is_boss() else .61):
 						q.hit.append(e);player_hit(e,float(q.damage),before);impact(e.position,q.dir,q.color,q.pierce)
 						sfx.play("hit",.5)
 						if not q.pierce:q.life=0;break
-		elif flat_dist(n.position,hero.position)<0.54:
-			hero.receive_hit(float(q.damage),n.position);q.life=0
+		else:
+			var ray:=PhysicsRayQueryParameters3D.create(before,n.position,1)
+			if not get_world_3d().direct_space_state.intersect_ray(ray).is_empty():q.life=0
+			var center:=Vector3(hero.position.x,n.position.y,hero.position.z)
+			if q.life>0 and Geometry3D.get_closest_point_to_segment(center,before,n.position).distance_to(center)<.55:
+				hero.receive_hit(float(q.damage),n.position);q.life=0
 		if q.life<=0 or not has_ground(n.position):
 			n.queue_free();projectiles.remove_at(i)
 		else:projectiles[i]=q
@@ -1126,7 +1330,11 @@ func spawn_loot(p:Vector3,rare:bool)->void:
 	for j in count:
 		var key:String=affixes.pop_at(rng.randi_range(0,affixes.size()-1))
 		item[key]=rng.randi_range(1,3) if key in ["regen","leech"] else rng.randi_range(4,8)+hero_level
-	if rarity=="legendary":item.name="Everliving "+str(item.name)
+	if position_zone(p)=="sanctum" or (p.z>60 and p.x>33):
+		var new_names:Dictionary={"weapon":{"warden":"Fensteel Glaive","emberweaver":"Siltglass Staff","veilstrider":"Rotwood Bow"},"head":"Mask of the Drowned","chest":"Blackfen Mantle","relic":"Weeping Stone"}
+		item.name=new_names.weapon[class_id] if slot=="weapon" else new_names[slot]
+		if rare:item.name="Veskar's "+str(item.name)
+	elif rarity=="legendary":item.name="Everliving "+str(item.name)
 	place_loot(p,item)
 
 func place_loot(p:Vector3,item:Dictionary)->void:
@@ -1136,13 +1344,13 @@ func place_loot(p:Vector3,item:Dictionary)->void:
 	Art.ball(n,Vector3(0,.35,0),Vector3(.24,.49,.23),Art.mat(c,.42,.7),4,6)
 	var beam:=Art.cone(n,Vector3(0,.85,0),1.3,.025,.02,Art.mat(c,.8,.6),5);beam.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var ring:=make_ring(n,.35,c,.85);ring.position.y=.05
-	n.visible=(p.z>60)==(zone=="wilds")
+	n.visible=position_zone(p)==zone
 	drops.append({"node":n,"item":item,"age":0.0})
 
 func update_drops(dt:float)->void:
 	for i in range(drops.size()-1,-1,-1):
 		var d:Dictionary=drops[i];var n:Node3D=d.node
-		if (n.position.z>60)!=(zone=="wilds"):continue
+		if position_zone(n.position)!=zone:continue
 		d.age=float(d.age)+dt
 		n.rotation.y+=dt*1.6
 		if flat_dist(hero.position,n.position)<1.22 and items.size()<BAG_LIMIT:
@@ -1168,28 +1376,42 @@ func update_hud()->void:
 	hud.player_map=Vector2(hero.position.x,hero.position.z)
 	hud.player_heading=Vector2(hero.facing.x,hero.facing.z)
 	hud.nearby_action=nearby_action()
-	hud.crypt_complete=crypt_complete
+	hud.crypt_complete=crypt_complete;hud.sanctum_complete=sanctum_complete
+	hud.seal_count=int(room_done[3])+int(room_done[4])
 	hud.field_kills=field_kills;hud.field_total=field_total
 	hud.map_enemies.clear()
 	for m in enemies:
 		if not m.dead and enemy_active(m) and flat_dist(hero.position,m.position)<12.0:
 			hud.map_enemies.append(Vector2(m.position.x,m.position.z))
-	hud.boss_max=0
+	hud.boss_max=0;hud.target_max=0;hud.boss_move=""
 	if zone=="wilds":
 		hud.area_name=wilds.location_name(hero.position)
-		hud.objective="The Forgotten Oath"
-		if reward_claimed:hud.subtitle="Explore Cinderwood  •  %d/%d defeated"%[field_kills,field_total]
-		elif crypt_complete:hud.subtitle="Return to Mara in Emberhollow"
-		elif not spoke_to_keeper and hero.position.z>112:hud.subtitle="Speak to Mara or follow the northern road"
+		hud.objective="The Curse of Blackfen" if crypt_complete else "The Forgotten Oath"
+		if sanctum_complete:
+			hud.subtitle="Explore the marches  •  %d/%d defeated"%[field_kills,field_total] if fen_reward_claimed else "Return to Mara — Blackfen is cleansed"
+		elif crypt_complete:
+			hud.subtitle="Enter the Drowned Sanctum in Blackfen" if reward_claimed else "Speak to Mara • Eastern Sanctum is unlocked"
+		elif not spoke_to_keeper and hero.position.z>112 and absf(hero.position.x)<15:hud.subtitle="Speak to Mara or follow the northern road"
 		else:hud.subtitle="Find the Ashen Crypt  •  %d/%d field foes"%[field_kills,field_total]
+	elif zone=="sanctum":
+		hud.area_name="DROWNED SANCTUM"
+		hud.objective="The Hollow Root" if room_done[3] and room_done[4] else "Break the Twin Seals"
+		hud.subtitle="Return to Blackfen" if sanctum_complete else "Defeat Veskar" if room_done[3] and room_done[4] else "%d/2 seals broken  •  Clear both side courts"%hud.seal_count
 	else:
 		hud.area_name="ASHEN CRYPT"
 		hud.objective=["The First Seal","The Hollow Nave","The Ashen Keeper"][current_room]
 		hud.subtitle="Return to Cinderwood" if crypt_complete else ("Descend through the opened seal" if room_done[current_room] else "Defeat the forgotten   %d remaining"%room_counts[current_room])
-		if current_room==2:
-			for e in enemies:
-				if e.room==2 and e.kind=="boss" and not e.dead:
-					hud.boss_hp=e.hp;hud.boss_max=e.max_hp;hud.boss_name="THE ASHEN KEEPER";break
+	for e in enemies:
+		if e.is_boss() and not e.dead and enemy_active(e) and flat_dist(hero.position,e.position)<17.0:
+			hud.boss_hp=e.hp;hud.boss_max=e.max_hp;hud.boss_name=e.display_name()
+			hud.boss_phase=e.phase
+			if e.attack_time>0 and not e.strike_done:
+				hud.boss_move={"slam":"HEAVY SLAM","rush":"CHARGE","storm":"RING OF SHARDS","fan":"FAN BARRAGE","rot":"CORRUPTED GROUND"}.get(e.attack_style,"")
+			break
+	if hud.boss_max<=0:
+		var nearest:=nearest_enemy(6.2)
+		if is_instance_valid(nearest):
+			hud.target_name=nearest.display_name();hud.target_hp=nearest.hp;hud.target_max=nearest.max_hp
 
 func smoke_test()->void:
 	await get_tree().physics_frame
@@ -1228,8 +1450,16 @@ func smoke_test()->void:
 	assert(affix_count==3,"Legendary has three unique affixes")
 	drops[-1].node.queue_free();drops.pop_back()
 	start()
-	assert(enemies.size()==11+field_total and field_total==12)
-	assert(zone=="wilds" and wilds.visible and not dungeon.visible)
+	assert(enemies.size()==22+field_total and field_total==26)
+	assert(zone=="wilds" and wilds.visible and not dungeon.visible and not sanctum.visible)
+	hero.position=AshenWilds.FEN_ENTRY;interaction_cd=0
+	interact();assert(zone=="wilds","Sanctum initially sealed")
+	hero.position=Vector3(29,0,97.8);hero.invulnerable=4.0
+	click_moving=true;move_point=Vector3(37,0,97.2)
+	for tick in 110:await get_tree().physics_frame
+	click_moving=false
+	assert(hero.position.x>34.0 and wilds.has_ground(hero.position),"Walk east into Blackfen")
+	hero.position=AshenWilds.SPAWN;hero.hp=hero.max_hp;hero.invulnerable=1.0
 	var world_before:=hero.position
 	click_moving=true;move_point=Vector3(4,0,114.7)
 	for tick in 75:await get_tree().physics_frame
@@ -1301,6 +1531,60 @@ func smoke_test()->void:
 	hero.position=BOSS_EXIT;interaction_cd=0;interact();assert(zone=="wilds")
 	hero.position=AshenWilds.KEEPER+Vector3(1.4,0,0);interaction_cd=0
 	var old_coins:=coins;interact();assert(reward_claimed and coins==old_coins+35)
+	# The second dungeon requires both side courts, not a linear gate chain.
+	hero.position=AshenWilds.FEN_ENTRY;interaction_cd=0;interact()
+	assert(zone=="sanctum" and sanctum.visible and not dungeon.visible and sanctum.gate_body.collision_layer==1)
+	assert(sanctum.has_ground(FenSanctum.SPAWN))
+	var bulwark:CryptFighter
+	var hound:CryptFighter
+	var veskar:CryptFighter
+	for m in enemies:
+		if m.kind=="bulwark" and m.room==3:bulwark=m
+		if m.kind=="hound" and m.room==3:hound=m
+		if m.kind=="fen_boss":veskar=m
+	# Directional shield actually reduces incoming damage.
+	bulwark.facing=Vector3.FORWARD;bulwark.attack_time=0
+	var shield_hp:=bulwark.hp
+	bulwark.receive_hit(30,bulwark.position+Vector3.FORWARD*2)
+	var blocked:=shield_hp-bulwark.hp
+	bulwark.hp=shield_hp;bulwark.receive_hit(30,bulwark.position+Vector3.BACK*2)
+	assert(shield_hp-bulwark.hp>blocked*1.8)
+	# Danger rings are honest: no damage until the cast finishes, then periodic damage.
+	hero.hp=hero.max_hp;hero.invulnerable=0
+	add_danger(hero.position,1.65,.4,1.2,10.0,Color("#a8cf72"),hound)
+	var hp_before:=hero.hp
+	update_dangers(.2);assert(hero.hp==hp_before)
+	update_dangers(.25);assert(hero.hp<hp_before)
+	for h in dangers:h.node.queue_free()
+	dangers.clear()
+	# Hound strike begins a continuous lunge, not a teleport.
+	hound.attack_direction=Vector3.FORWARD
+	on_strike(hound,"rush")
+	assert(hound.lunge_left>.3 and not hound.lunge_hit)
+	var lunge_start:=hound.position
+	for j in 4:hound.step(.06)
+	assert(hound.position.distance_to(lunge_start)>.1,"Hound lunges over time")
+	for m in enemies:
+		if m.room==4 and not m.dead:m.receive_hit(9999,hero.position)
+	assert(room_done[4] and not room_done[3] and sanctum.gate_body.collision_layer==1)
+	for m in enemies:
+		if m.room==3 and not m.dead:m.receive_hit(9999,hero.position)
+	assert(room_done[3] and not sanctum.gate.visible and sanctum.gate_body.collision_layer==0)
+	hero.position=veskar.position+Vector3(0,0,4.0);update_progress()
+	veskar.hp=veskar.max_hp*.40;veskar.ai_delay=0;veskar.attack_cooldown=0
+	update_ai(veskar,.02);assert(veskar.phase==2)
+	veskar.attack_direction=Vector3.FORWARD
+	var q_count:=projectiles.size();on_strike(veskar,"storm")
+	assert(projectiles.size()==q_count+14)
+	veskar.attack_target=hero.position;prepare_enemy_attack(veskar,"rot")
+	assert(dangers.size()>=2,"Phase-two ground attacks")
+	for m in enemies:
+		if m.room==5 and not m.dead:m.receive_hit(9999,hero.position)
+	assert(sanctum_complete and sanctum_boss_return.visible)
+	hero.position=FenSanctum.BOSS_EXIT;interaction_cd=0;interact()
+	assert(zone=="wilds" and dangers.is_empty() and projectiles.is_empty())
+	hero.position=AshenWilds.KEEPER+Vector3(1.4,0,0);interaction_cd=0;interact()
+	assert(fen_reward_claimed)
 	# Death returns to town rather than discarding the run's equipment and kills.
 	hero.invulnerable=0;hero.receive_hit(9999,hero.position+Vector3.RIGHT);assert(state=="dead")
 	respawn();assert(state=="play" and not hero.dead and reward_claimed and stat_total("power")>0 and crypt_complete)
@@ -1312,9 +1596,9 @@ func smoke_test()->void:
 	run_path="user://cinderwood_smoke_tmp.json";test_mode=false
 	save_run();test_mode=true
 	var saved:=read_run()
-	assert(saved.get("class")=="warden" and saved.get("reward")==true and saved.get("defeated",[]).size()==kills and saved.gear.relic.crit==11)
+	assert(saved.get("class")=="warden" and saved.get("reward")==true and saved.get("fen_reward")==true and saved.get("defeated",[]).size()==kills and saved.gear.relic.crit==11)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(run_path));run_path=old_path
-	print("SMOKE PASS: checkpoint JSON, applied affixes, three class models, ranged hits, talent prerequisites, signature resource, legendary affixes, movement, melee, moving attack, recovery evade, cleave, resource, potion, gates, loot, equipment swap, armor, progression, boss, world exploration, dungeon travel, quest reward, town recovery and checkpoint respawn")
+	print("SMOKE PASS: Blackfen road, new enemy archetypes, telegraphs, twin seals, phased boss, second quest reward, checkpoint JSON, applied affixes, three class models, ranged hits, talent prerequisites, signature resource, legendary affixes, movement, melee, moving attack, recovery evade, cleave, resource, potion, gates, loot, equipment swap, armor, progression, boss, world exploration, dungeon travel, quest reward, town recovery and checkpoint respawn")
 	get_tree().quit()
 
 func capture(folder:String,name_value:String)->void:
@@ -1375,4 +1659,31 @@ func capture_test()->void:
 	on_command("close_inventory")
 	current_room=2;hero.position=Vector3(0,0,-26.0);hud.touch_mode=false
 	await capture(folder,"04-keeper.png")
+	switch_zone("wilds",Vector3(46.1,0,98.5),false);hud.touch_mode=true;hud.toast_timer=0
+	hero.hp=hero.max_hp;hero.invulnerable=5.0
+	var hound:=enemies[23]
+	var hexer:=enemies[26]
+	hound.position=Vector3(43.9,0,97.0);hound.facing=flat_dir(hound.position,hero.position);hound.model.rotation.y=atan2(-hound.facing.x,-hound.facing.z)
+	hexer.position=Vector3(46.5,0,94.6)
+	enemies[25].position=Vector3(49.0,0,96.4)
+	show_warning(hound.position+hound.facing*2.65,Vector2(2.3,5.4),1.4,Color("#e17648"),true,hound.facing)
+	add_danger(hero.position+Vector3(1.2,0,.8),1.65,1.15,2.5,5.,Color("#a6c969"),hexer)
+	update_dangers(.55)
+	await capture(folder,"13-blackfen-combat.png")
+	hero.position=Vector3(61.9,0,82.7)
+	await capture(folder,"14-sanctum-entrance.png")
+	hud.map_open=true
+	await capture(folder,"15-expanded-map.png")
+	hud.map_open=false
+	crypt_complete=true;switch_zone("sanctum",FenSanctum.SPAWN,false);hud.toast_timer=0
+	await capture(folder,"16-sanctum-atrium.png")
+	hero.position=FenSanctum.ORIGIN+Vector3(-19,0,7.9)
+	await capture(folder,"17-west-seal.png")
+	room_done[3]=true;room_done[4]=true;sanctum.set_seal(0);sanctum.set_seal(1);sanctum.unlock()
+	hero.position=FenSanctum.ORIGIN+Vector3(0,0,-11.4);current_room=5
+	var boss:CryptFighter=enemies[enemies.size()-3]
+	boss.hp=boss.max_hp*.42;boss.phase=2;boss.attack_target=hero.position;boss.attack_direction=flat_dir(boss.position,hero.position)
+	boss.attack_cooldown=0;boss.attack_time=0;boss.attack("rot",boss.attack_direction)
+	prepare_enemy_attack(boss,"rot");update_dangers(.44)
+	await capture(folder,"18-veskar-phase-two.png")
 	print("VISUAL CAPTURE COMPLETE");get_tree().quit()

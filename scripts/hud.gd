@@ -31,6 +31,13 @@ var toast_timer:=0.0
 var boss_hp:=0.0
 var boss_max:=0.0
 var boss_name:=""
+var boss_phase:=1
+var boss_move:=""
+var target_name:=""
+var target_hp:=0.0
+var target_max:=0.0
+var sanctum_complete:=false
+var seal_count:=0
 var room_index:=0
 var cooldown:=0.0
 var cleave_cd:=0.0
@@ -189,7 +196,7 @@ func _draw()->void:
 			button("continue",Rect2(x-165,wh.y*.64,330,55),"CONTINUE JOURNEY",true)
 			button("start",Rect2(x-165,wh.y*.74,330,48),"NEW JOURNEY")
 		else:button("start",Rect2(x-165,wh.y*0.68,330,55),"BEGIN JOURNEY",true)
-		text_at("ARPG PROTOTYPE   /   v0.6.0",Vector2(x,wh.y-30),12,MUTE,true)
+		text_at("ARPG PROTOTYPE   /   v0.7.0",Vector2(x,wh.y-30),12,MUTE,true)
 		return
 	if mode=="dead" or mode=="victory":
 		draw_rect(Rect2(Vector2.ZERO,wh),Color(0.005,0.015,0.019,0.75))
@@ -218,9 +225,17 @@ func _draw()->void:
 			var p:=Vector2(rx-51+i*25,71)
 			draw_circle(p,5.2,GOLD if i<=room_index else Color("#586563"))
 			if i<2:rule(p+Vector2(6,0),p+Vector2(19,0),Color("#767765"))
+	if world_zone=="sanctum":
+		for i in 2:
+			var p:=Vector2(rx-18+i* -24,71)
+			draw_circle(p,5.4,TEAL if i<seal_count else Color("#586563"))
 	if boss_max>0:
 		var r:=Rect2(wh.x*0.5-200,83,400,12)
-		bar(r,boss_hp,boss_max,RED,boss_name)
+		bar(r,boss_hp,boss_max,RED,boss_name+"  •  PHASE "+str(boss_phase))
+		rule(Vector2(r.position.x+r.size.x*.48,r.position.y),Vector2(r.position.x+r.size.x*.48,r.end.y),GOLD)
+		if boss_move!="":text_at(boss_move,Vector2(wh.x*.5,110),12,Color("#eead80"),true)
+	elif target_max>0:
+		bar(Rect2(wh.x*.5-118,79,236,8),target_hp,target_max,RED,target_name)
 	if toast_timer>0:
 		var w:=minf(790,font.get_string_size(toast_text,HORIZONTAL_ALIGNMENT_LEFT,-1,16).x+38)
 		panel(Rect2(wh.x/2-w/2,117,w,36),Color(0.025,0.055,0.058,0.78),Color(0.58,0.55,0.41,0.5))
@@ -263,7 +278,7 @@ func _draw()->void:
 	if nearby_action!="":
 		var action_rect:=Rect2(wh.x*.5-127,wh.y-171,254,47)
 		button("interact",action_rect,nearby_action if touch_mode else "[E] "+nearby_action,true)
-	text_at("v0.6.0",Vector2(wh.x-67,wh.y-10),10,MUTE)
+	text_at("v0.7.0",Vector2(wh.x-67,wh.y-10),10,MUTE)
 	if inventory_open:draw_inventory(wh)
 	elif map_open:draw_map_screen(wh)
 	elif tree_open:draw_tree(wh)
@@ -290,9 +305,14 @@ func map_marker(p:Vector2,r:Rect2,bounds:Rect2,col:Color,s:float,kind:String)->v
 
 func draw_zone_map(r:Rect2,big:=false)->void:
 	var out:=world_zone=="wilds"
-	var bounds:=AshenWilds.BOUNDS if out else Rect2(-11,-38,23,57)
+	var fen:=world_zone=="sanctum"
+	var bounds:=AshenWilds.BOUNDS if out else FenSanctum.BOUNDS if fen else Rect2(-11,-38,23,57)
 	frame_rect(r,Color("#141a16"),Color("#83734f"))
 	var content:=r.grow(-7)
+	if big and (out or fen):
+		var fit:=minf(content.size.x/bounds.size.x,content.size.y/bounds.size.y)
+		var fitted:=bounds.size*fit
+		content=Rect2(content.get_center()-fitted*.5,fitted)
 	draw_rect(content,Color("#202720") if out else Color("#111719"))
 	# Textured cartographic fields and actual map footprint.
 	if out:
@@ -307,10 +327,15 @@ func draw_zone_map(r:Rect2,big:=false)->void:
 			road.append(map_loc(Vector2(AshenWilds.road_x(z),z),content,bounds))
 		draw_polyline(road,Color("#6d6148"),4.5 if big else 2.4,true)
 		var branch:=PackedVector2Array()
-		for i in 21:
+		for i in 43:
 			var x:=-20.+2.*i
 			branch.append(map_loc(Vector2(x,99+sin(x*.15)*2.5),content,bounds))
 		draw_polyline(branch,Color("#625940"),3.5 if big else 2.,true)
+		draw_line(map_loc(Vector2(64,99),content,bounds),map_loc(Vector2(64,78),content,bounds),Color("#625940"),3.5 if big else 2.,true)
+		for pp:Vector2 in [Vector2(44,116),Vector2(65,120),Vector2(42,77),Vector2(71,93)]:
+			draw_circle(map_loc(pp,content,bounds),8.0 if big else 3.,Color("#315451"))
+		for p:Vector3 in AshenWilds.FEN_CAMPS:map_marker(Vector2(p.x,p.z),content,bounds,Color("#92ab83"),4.5 if big else 2.5,"camp")
+		map_marker(Vector2(AshenWilds.FEN_ENTRY.x,AshenWilds.FEN_ENTRY.z),content,bounds,TEAL if sanctum_complete else GOLD if crypt_complete else Color("#777a70"),8 if big else 5,"gate")
 		for p:Vector2 in [Vector2(-8.3,127.1),Vector2(7.4,128),Vector2(-9.2,115.3),Vector2(10.8,116.3)]:
 			map_box(p,content,bounds,Vector2(5.3,4.1),Color("#736653"))
 		for p:Vector3 in AshenWilds.CAMPS:
@@ -321,9 +346,21 @@ func draw_zone_map(r:Rect2,big:=false)->void:
 		if big:
 			for info:Array in [
 				[Vector2(2,127),"EMBERHOLLOW"],[Vector2(-18,93),"BROKEN WATCH"],[Vector2(18,90),"OATH SHRINE"],
-				[Vector2(9,81),"MOURNING GROVE"],[Vector2(-2.1,68.5),"ASHEN CRYPT"]]:
+				[Vector2(7,81),"MOURNING GROVE"],[Vector2(-2.1,68.5),"ASHEN CRYPT"],[Vector2(48,126),"BLACKFEN REACH"],[Vector2(43,94),"CAUSEWAY"],[Vector2(60,109),"WEEPING STONES"],[Vector2(61,72),"DROWNED SANCTUM"]]:
 				var pp:=map_loc(info[0],content,bounds)
 				text_at(info[1],pp,12,GOLD,true)
+	elif fen:
+		for room in FenSanctum.ROOMS+FenSanctum.HALLS:
+			var origin:=Vector2(FenSanctum.ORIGIN.x,FenSanctum.ORIGIN.z)
+			var extent:=Vector2(room.size)*FenSanctum.TILE
+			var center:=origin+Vector2(room.position)*FenSanctum.TILE+extent*.5-Vector2.ONE*FenSanctum.TILE*.5
+			map_box(center,content,bounds,extent,Color("#465b55"))
+		map_marker(Vector2(FenSanctum.EXIT.x,FenSanctum.EXIT.z),content,bounds,TEAL,6 if big else 4,"gate")
+		if sanctum_complete:map_marker(Vector2(FenSanctum.BOSS_EXIT.x,FenSanctum.BOSS_EXIT.z),content,bounds,TEAL,6 if big else 4,"gate")
+		map_marker(Vector2(FenSanctum.ORIGIN.x,FenSanctum.ORIGIN.z),content,bounds,TEAL if seal_count==2 else GOLD,6 if big else 4,"gate")
+		if big:
+			for info:Array in [[Vector2(100,-52),"WEST SEAL"],[Vector2(140,-52),"EAST SEAL"],[Vector2(120,-49),"ATRIUM"],[Vector2(120,-75),"HOLLOW ROOT"]]:
+				text_at(info[1],map_loc(info[0],content,bounds),12,GOLD,true)
 	else:
 		for room in AshenDungeon.ROOMS+AshenDungeon.HALLS:
 			var position_value:=Vector2(room.position.x,room.position.y)*AshenDungeon.TILE
@@ -355,13 +392,13 @@ func draw_map_screen(wh:Vector2)->void:
 	draw_rect(Rect2(Vector2.ZERO,wh),Color(.005,.008,.008,.85))
 	var r:=Rect2(wh.x*.5-430,44,860,wh.y-88)
 	frame_rect(r,Color("#1c1d19"),Color("#a18356"))
-	text_at("CINDERWOOD" if world_zone=="wilds" else "ASHEN CRYPT",r.position+Vector2(25,42),26,GOLD,false,serif)
+	text_at("CINDERWOOD & BLACKFEN" if world_zone=="wilds" else "DROWNED SANCTUM" if world_zone=="sanctum" else "ASHEN CRYPT",r.position+Vector2(25,42),26,GOLD,false,serif)
 	button("close_map",Rect2(r.end.x-53,r.position.y+12,39,39),"×")
 	draw_zone_map(Rect2(r.position.x+25,r.position.y+66,515,r.size.y-90),true)
 	var x:=r.position.x+563
 	var y:=r.position.y+96
 	text_at("REGION",Vector2(x,y),14,GOLD)
-	text_at(area_name,Vector2(x,y+27),17,INK)
+	text_at(area_name,Vector2(x,y+27),14 if area_name.length()>20 else 17,INK)
 	rule(Vector2(x,y+46),Vector2(r.end.x-25,y+46),Color("#655a41"))
 	text_at("LEGEND",Vector2(x,y+78),14,GOLD)
 	draw_circle(Vector2(x+7,y+108),5,Color("#ebdfbb"))
@@ -369,7 +406,7 @@ func draw_map_screen(wh:Vector2)->void:
 	draw_rect(Rect2(x+2,y+130,10,10),TEAL)
 	text_at("Safe haven / return",Vector2(x+23,y+140),14,INK)
 	polygon_shape([Vector2(x+7,y+153),Vector2(x+13,y+159),Vector2(x+7,y+165),Vector2(x+1,y+159)],GOLD)
-	text_at("Crypt entrance",Vector2(x+23,y+164),14,INK)
+	text_at("Dungeon entrance",Vector2(x+23,y+164),14,INK)
 	draw_circle(Vector2(x+7,y+188),4,Color("#b76c52"))
 	text_at("Nearby enemies",Vector2(x+23,y+193),14,INK)
 	rule(Vector2(x,y+215),Vector2(r.end.x-25,y+215),Color("#655a41"))
@@ -377,7 +414,11 @@ func draw_map_screen(wh:Vector2)->void:
 		text_at("FIELD ENCOUNTERS",Vector2(x,y+249),14,GOLD)
 		text_at("%d / %d defeated"%[field_kills,field_total],Vector2(x,y+274),18,INK)
 		bar(Rect2(x,y+288,r.end.x-x-28,11),float(field_kills),float(maxi(field_total,1)),GOLD,"")
-		text_at("The crypt is open." if not crypt_complete else "The crypt has fallen.",Vector2(x,y+325),15,TEAL)
+		text_at("Sanctum cleared" if sanctum_complete else "Sanctum unlocked" if crypt_complete else "Ashen Crypt awaits",Vector2(x,y+325),15,TEAL)
+	elif world_zone=="sanctum":
+		text_at("TWIN SEALS",Vector2(x,y+249),14,GOLD)
+		text_at(str(seal_count)+" / 2 broken",Vector2(x,y+274),18,INK)
+		bar(Rect2(x,y+288,r.end.x-x-28,11),float(seal_count),2.,TEAL,"")
 
 func rarity_color(item:Dictionary)->Color:
 	match str(item.get("rarity","common")):

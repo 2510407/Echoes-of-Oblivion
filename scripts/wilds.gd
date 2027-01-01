@@ -1,7 +1,10 @@
 class_name AshenWilds
 extends Node3D
 
-const BOUNDS:=Rect2(-33,65,66,70)
+const BOUNDS:=Rect2(-33,65,108,70)
+const FEN_ENTRY:=Vector3(64,0,78)
+const FEN_RETURN:=Vector3(64,0,82.0)
+const FEN_CAMPS:Array[Vector3]=[Vector3(42,0,98),Vector3(60,0,105),Vector3(51,0,84)]
 const SPAWN:=Vector3(2,0,120.5)
 const ENTRY:=Vector3(-2.1,0,72.0)
 const RETURN:=Vector3(-2.1,0,75.4)
@@ -49,13 +52,13 @@ func _ready()->void:
 	var ground:=PlaneMesh.new();ground.size=BOUNDS.size+Vector2(44,44)
 	var mat:=Art.shader("res://shaders/wild_ground.gdshader")
 	Art.mesh(self,ground,mat,Vector3(BOUNDS.get_center().x,0,BOUNDS.get_center().y))
-	Art.collider(self,Vector3(0,-.22,100),Vector3(BOUNDS.size.x,.44,BOUNDS.size.y))
+	Art.collider(self,Vector3(21,-.22,100),Vector3(BOUNDS.size.x,.44,BOUNDS.size.y))
 	# Natural borders conceal solid boundary collision, and the camera never sees
 	# an untextured rectangular cutout while following the player.
-	for x:float in [-33,33]:
+	for x:float in [-33,75]:
 		Art.collider(self,Vector3(x,1.1,100),Vector3(.55,2.2,70))
 	for z:float in [65,135]:
-		Art.collider(self,Vector3(0,1.1,z),Vector3(66,2.2,.55))
+		Art.collider(self,Vector3(21,1.1,z),Vector3(108,2.2,.55))
 	# Village plaza and four distinct rooflines, all with proper collisions.
 	cottage(Vector3(-8.3,0,127.1),Vector2(5.7,4.4),0.0,0)
 	cottage(Vector3(7.4,0,128),Vector2(6.4,4.8),-.18,1)
@@ -81,6 +84,7 @@ func _ready()->void:
 	entrance(ENTRY)
 	# Broken walls, boulders and trees mostly outside the road corridor.
 	scatter()
+	build_fen()
 	scatter_border()
 	build_nature()
 	# Batch scenery only, not animated lights/fire or the foliage MultiMeshes.
@@ -136,10 +140,10 @@ func scatter_border()->void:
 		var side:=i%4
 		var p:=Vector3.ZERO
 		match side:
-			0:p=Vector3(rng.randf_range(-42,42),0,rng.randf_range(58,63.5))
-			1:p=Vector3(rng.randf_range(-42,42),0,rng.randf_range(136.5,144))
+			0:p=Vector3(rng.randf_range(-42,84),0,rng.randf_range(58,63.5))
+			1:p=Vector3(rng.randf_range(-42,84),0,rng.randf_range(136.5,144))
 			2:p=Vector3(rng.randf_range(-43,-34),0,rng.randf_range(61,140))
-			3:p=Vector3(rng.randf_range(34,43),0,rng.randf_range(61,140))
+			3:p=Vector3(rng.randf_range(76,84),0,rng.randf_range(61,140))
 		var h:=rng.randf_range(3.2,6.2);var w:=h*rng.randf_range(.32,.41)
 		if i%3==0:
 			rock_data.append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3(w*1.8,h*.65,w*1.5)),p+Vector3.UP*h*.26))
@@ -156,6 +160,12 @@ func nearest_ground(p:Vector3)->Vector3:
 	return Vector3(clampf(p.x,BOUNDS.position.x+.6,BOUNDS.end.x-.6),0,clampf(p.z,BOUNDS.position.y+.6,BOUNDS.end.y-.6))
 
 func location_name(p:Vector3)->String:
+	if p.x>34:
+		if p.distance_to(FEN_ENTRY)<9:return "DROWNED SANCTUM APPROACH"
+		if p.distance_to(FEN_CAMPS[0])<8:return "SUNKEN CAUSEWAY"
+		if p.distance_to(FEN_CAMPS[1])<9:return "WEEPING STONES"
+		if p.distance_to(FEN_CAMPS[2])<8:return "ROTWOOD MARSH"
+		return "BLACKFEN REACH"
 	if p.z>112:return "EMBERHOLLOW"
 	if p.distance_to(CAMPS[0])<10:return "THE BROKEN WATCH"
 	if p.distance_to(CAMPS[1])<10:return "OLD OATH SHRINE"
@@ -387,7 +397,7 @@ func scatter()->void:
 	for i in 370:
 		var p:=Vector3(rng.randf_range(-34,34),0,rng.randf_range(64,136))
 		var border:=absf(p.x)>28 or p.z<68 or p.z>132
-		if absf(p.x-road_x(p.z))<3.8 or (absf(p.z-99.0)<4.2 and absf(p.x)<24) or (p.z>111 and absf(p.x)<15) or not free_at(p,1.0):continue
+		if absf(p.x-road_x(p.z))<3.8 or (absf(p.z-99.0)<4.2 and absf(p.x)<34) or (p.z>111 and absf(p.x)<15) or not free_at(p,1.0):continue
 		if not border and rng.randf()<.30:continue
 		if i%5==0:
 			var sc:=rng.randf_range(.58,1.46)
@@ -488,3 +498,81 @@ func _process(_dt:float)->void:
 		portal_gem.rotation.y=t*.70
 		portal_gem.position.y=.055*sin(t*2.)
 		portal_light.light_energy=1.38+.16*sin(t*2.3)
+
+
+func build_fen()->void:
+	# Keep the east road, the three encounter clearings and the entrance unobstructed.
+	for p:Vector3 in FEN_CAMPS:reserve(p,5.6)
+	reserve(FEN_ENTRY,5.0)
+	var reed_mat:=Art.shader("res://shaders/wild_foliage.gdshader")
+	reed_mat.set_shader_parameter("tint",Color("#84936b"));reed_mat.set_shader_parameter("sway",.20);reed_mat.set_shader_parameter("grass",1.0)
+	var reeds:Array[Transform3D]=[];var reed_cols:Array[Color]=[]
+	var water:=Art.shader("res://shaders/fen_water.gdshader")
+	# Dark, irregular pools are shallow visual water, not gaps in the nav floor.
+	for data:Array in [[Vector3(44,0,116),Vector2(7,8)],[Vector3(65,0,120),Vector2(8,7)],[Vector3(42,0,77),Vector2(5,7)],[Vector3(71,0,93),Vector2(4,6)]]:
+		var p:Vector3=data[0];var extent:Vector2=data[1]
+		var vertices:=PackedVector3Array()
+		for j in 28:
+			var a:=float(j)*TAU/28.;var b:=float(j+1)*TAU/28.
+			vertices.append(Vector3.ZERO)
+			vertices.append(Vector3(cos(b)*extent.x*(.85+.12*sin(b*4.)),0,sin(b)*extent.y*(.85+.12*sin(b*4.))))
+			vertices.append(Vector3(cos(a)*extent.x*(.85+.12*sin(a*4.)),0,sin(a)*extent.y*(.85+.12*sin(a*4.))))
+		var n:=Art.mesh(self,Art.mesh_from_triangles(vertices),water,p+Vector3.UP*.014)
+		n.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		for j in 65:
+			var a:=rng.randf()*TAU;var f:=rng.randf_range(.76,1.06)
+			var q:=p+Vector3(cos(a)*extent.x*f,.01,sin(a)*extent.y*f)
+			reeds.append(Transform3D(Basis.from_euler(Vector3(0,a,0)).scaled(Vector3(.7,rng.randf_range(.67,1.5),.7)),q))
+			reed_cols.append(Color(.78,.92,.68))
+	# Sunken causeway: staggered blocks, low broken walls and lanterns.
+	for i in 15:
+		var x:=32.5+i*1.22
+		CryptArt.block(self,Vector3(x,.015,99+sin(x*.15)*2.5),Vector3(1.18,.08,3.4),stone,Vector3(0,rng.randf_range(-.08,.08),0))
+	for side:float in [-1,1]:
+		for i in 5:
+			var x:=38.0+i*1.35
+			var z:=99+sin(x*.15)*2.5+side*2.3
+			CryptArt.block(self,Vector3(x,.22,z),Vector3(1.25,.44, .58),slate)
+	lantern(Vector3(33.8,0,101.6));lantern(Vector3(52,0,96.7));lantern(Vector3(60,0,81.0))
+	# Standing stones with copper-green runes.
+	for j in 7:
+		var a:=TAU*j/7.0
+		var p:=FEN_CAMPS[1]+Vector3(cos(a)*4.45,0,sin(a)*4.45)
+		var h:=rng.randf_range(1.45,2.8)
+		var n:=CryptArt.pivot(self,p);n.rotation.y=-a
+		CryptArt.block(n,Vector3(0,h*.5,0),Vector3(.75,h,.62),slate,Vector3(.08,0,rng.randf_range(-.17,.17)))
+		Art.box(n,Vector3(0,h*.61,-.34),Vector3(.065,.51,.04),Art.mat(Color("#a3c4ae"),.62,.45),Vector3(0,0,.2))
+		Art.collider(n,Vector3(0,.75,0),Vector3(.7,1.5,.64))
+	# A flooded shrine portal distinct from the stone arch of the crypt.
+	var gate:=CryptArt.pivot(self,FEN_ENTRY)
+	for side:float in [-1,1]:
+		for j in 6:CryptArt.block(gate,Vector3(side*(1.75-j*.075),.26+j*.50,-1.0),Vector3(.73,.49,.89),slate,Vector3(0,0,side*.11))
+		Art.collider(gate,Vector3(side*1.55,1.2,-1.),Vector3(.85,2.4,1.1))
+		for j in 3:CryptArt.block(gate,Vector3(side*(2.4+j*.66),.3,-1.0),Vector3(.62,.6,.9),stone)
+	for j in 6:
+		CryptArt.block(gate,Vector3(-1.4+j*.56,3.21+sin(float(j)*PI/5)*.35,-1.0),Vector3(.63,.52,.92),slate)
+	Art.box(gate,Vector3(0,1.35,-1.3),Vector3(2.65,2.7,.18),Art.mat(Color("#0d2529")))
+	Art.collider(gate,Vector3(0,1.15,-1.3),Vector3(2.7,2.3,.28))
+	var ring:=TorusMesh.new();ring.inner_radius=.78;ring.outer_radius=.84;ring.rings=40;ring.ring_segments=6
+	Art.mesh(gate,ring,Art.mat(Color("#96d6ba"),.37,1.4),Vector3(0,1.46,-.95),Vector3.ONE,Vector3(PI*.5,0,0))
+	Art.ball(gate,Vector3(0,1.46,-.87),Vector3(.43,.85,.38),Art.mat(Color("#b1e4c6"),.35,1.6),4,7)
+	for j in 3:CryptArt.block(gate,Vector3(0,.02,.12+j*.50),Vector3(3.3,.08,.48),stone)
+	label_at(FEN_ENTRY+Vector3(0,3.9,-.75),"DROWNED SANCTUM")
+	for j in 210:
+		var p:=Vector3(rng.randf_range(34,74),0,rng.randf_range(66,134))
+		if absf(p.z-(99+sin(p.x*.15)*2.5))<3.2 or (p.x>59 and p.x<68 and p.z<101) or not free_at(p,.8):continue
+		if j%4==0:
+			var h:=rng.randf_range(2.1,4.4)
+			# Twisted, leafless marsh trees.
+			Art.beam(self,p,p+Vector3(.24,h,.08),.15,timber,.02,8)
+			for k in 3:
+				var side:float=-1 if k%2==0 else 1
+				var q:=p+Vector3(.12,h*(.43+k*.16),.03)
+				Art.beam(self,q,q+Vector3(side*.8,.65,.26),.075,wood,.01,5)
+			Art.collider(self,p+Vector3.UP*.5,Vector3(.35,1,.35));reserve(p,.48)
+		elif j%4==1:
+			var sc:=rng.randf_range(.5,1.25)
+			rock_data.append(Transform3D(Basis.IDENTITY.scaled(Vector3(sc,sc*.66,sc*.9)),p+Vector3.UP*sc*.27));rock_colors.append(Color(.68,.87,.75))
+		else:
+			reeds.append(Transform3D(Basis.from_euler(Vector3(0,rng.randf()*TAU,0)).scaled(Vector3(.75,rng.randf_range(.7,1.4),.75)),p));reed_cols.append(Color(.82,.94,.72))
+	Art.multimesh_cells(self,grass_mesh(),reed_mat,reeds,reed_cols,false)
